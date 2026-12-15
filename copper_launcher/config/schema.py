@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,6 +14,38 @@ from .constants import (
 )
 
 VALID_VERIFY = {"process", "process_or_port", "http"}
+
+VALID_FAILURE_ACTIONS = {"abort", "continue", "notify", "retry", "default"}
+VALID_FAILURE_EXHAUSTED = {"abort", "continue", "notify"}
+READINESS_TYPES = {
+    "tcp": "tcp",
+    "port": "tcp",
+    "port_open": "tcp",
+    "tcp_port": "tcp",
+    "http": "http",
+    "http_ok": "http",
+    "http_health": "http",
+    "process": "process",
+    "process_alive": "process",
+    "pid": "process",
+    "stdout": "regex",
+    "stdout_regex": "regex",
+    "regex": "regex",
+    "regex_match": "regex",
+}
+CONDITION_TYPES = {
+    "port_open": "port_open",
+    "tcp": "port_open",
+    "tcp_port": "port_open",
+    "http_ok": "http_ok",
+    "http": "http_ok",
+    "http_health": "http_ok",
+    "process_running": "process_running",
+    "process": "process_running",
+    "command_exists": "command_exists",
+    "command": "command_exists",
+    "env": "env",
+}
 
 # Fields that belong to the runtime app dictionary. Any other key found in a
 # saved entry is treated as an extension field (readiness gates, retry policy,
@@ -92,6 +125,165 @@ def _as_timeout(value: Any, field_name: str = "timeout") -> int | float:
     return value
 
 
+def _validate_readiness_field(value: Any, *, app_port: int | None = None) -> None:
+    if value is None:
+        return
+    if isinstance(value, (str, int, float, bool)):
+        raise SchemaError("readiness must be a list of gate objects or one gate object")
+    entries = value if isinstance(value, list) else [value]
+    if not entries:
+        return
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise SchemaError("Each readiness gate must be an object")
+        kind_raw = entry.get("type", entry.get("kind"))
+        if not isinstance(kind_raw, str) or kind_raw.strip().lower() not in READINESS_TYPES:
+            raise SchemaError(
+                "readiness gate type must be tcp, http, process or stdout_regex"
+            )
+        kind = READINESS_TYPES[kind_raw.strip().lower()]
+        if "timeout" in entry and entry["timeout"] is not None:
+            _as_timeout(entry["timeout"], "readiness timeout")
+        if kind in {"tcp", "http"}:
+            gate_port = entry.get("port", app_port)
+            if gate_port is None:
+                raise SchemaError("readiness gate requires a port")
+            _as_port(gate_port, "readiness port")
+            host = entry.get("host")
+            if host is not None and (not isinstance(host, str) or not host.strip()):
+                raise SchemaError("readiness host must be text")
+            if kind == "http":
+                path = entry.get("path")
+                if path is not None and (not isinstance(path, str) or not path.strip()):
+                    raise SchemaError("readiness path must be text")
+        elif kind == "process":
+            pid = entry.get("pid")
+            if pid is not None and (
+                isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0
+            ):
+                raise SchemaError("readiness pid must be a positive integer")
+            name = entry.get("name", entry.get("process"))
+            if name is not None and (not isinstance(name, str) or not name.strip()):
+                raise SchemaError("readiness process name must be text")
+        else:
+            pattern = entry.get("pattern", entry.get("regex"))
+            if not isinstance(pattern, str) or not pattern:
+                raise SchemaError("stdout regex readiness gate requires a pattern")
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise SchemaError(f"Invalid readiness regex: {exc}") from None
+
+
+def _validate_on_failure_field(value: Any) -> None:
+    if value is None:
+        return
+    if isinstance(value, str):
+        action = value.strip().lower()
+        if action not in VALID_FAILURE_ACTIONS:
+            raise SchemaError(
+                "on_failure must be one of: abort, continue, notify, retry"
+            )
+        return
+    if not isinstance(value, dict):
+        raise SchemaError("on_failure must be a policy name or an object")
+    action_raw = value.get("action", value.get("policy", value.get("type")))
+    if action_raw is None:
+        action = "retry" if ("max_attempts" in value or "backoff_sec" in value) else "abort"
+    else:
+        if not isinstance(action_raw, str):
+            raise SchemaError("on_failure action must be text")
+        action = action_raw.strip().lower()
+    if action not in VALID_FAILURE_ACTIONS:
+        raise SchemaError("on_failure action must be one of: abort, continue, notify, retry")
+    if "max_attempts" in value:
+        attempts = value["max_attempts"]
+        if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 1:
+            raise SchemaError("on_failure max_attempts must be a positive integer")
+    if "backoff_sec" in value:
+        backoff = value["backoff_sec"]
+        if isinstance(backoff, bool) or not isinstance(backoff, (int, float)) or backoff < 0:
+            raise SchemaError("on_failure backoff_sec must be a non-negative number")
+    exhausted = value.get("on_exhausted", value.get("then", value.get("fallback")))
+    if exhausted is not None and (
+        not isinstance(exhausted, str)
+        or exhausted.strip().lower() not in VALID_FAILURE_EXHAUSTED
+    ):
+        raise SchemaError("on_failure on_exhausted must be abort, continue or notify")
+
+
+def _validate_condition_field(value: Any) -> None:
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        raise SchemaError("condition must be an object")
+    kind_raw = value.get("type", value.get("kind"))
+    if not isinstance(kind_raw, str) or kind_raw.strip().lower() not in CONDITION_TYPES:
+        raise SchemaError(
+            "condition type must be port_open, http_ok, process_running, "
+            "command_exists or env"
+        )
+    kind = CONDITION_TYPES[kind_raw.strip().lower()]
+    if kind in {"port_open", "http_ok"}:
+        if value.get("port") is None:
+            raise SchemaError("condition requires a port")
+        _as_port(value.get("port"), "condition port")
+        path = value.get("path")
+        if kind == "http_ok" and path is not None and (
+            not isinstance(path, str) or not path.strip()
+        ):
+            raise SchemaError("condition path must be text")
+    elif kind == "process_running":
+        app_key = value.get("app")
+        process_name = value.get("process", value.get("name"))
+        if app_key is None and process_name is None:
+            raise SchemaError("process_running condition needs an app key or process name")
+        if app_key is not None and (not isinstance(app_key, str) or not app_key.strip()):
+            raise SchemaError("process_running app must be text")
+        if process_name is not None and (
+            not isinstance(process_name, str) or not process_name.strip()
+        ):
+            raise SchemaError("process_running process must be text")
+    elif kind == "command_exists":
+        command = value.get("command")
+        if not isinstance(command, str) or not command.strip():
+            raise SchemaError("command_exists condition needs a command")
+    elif kind == "env":
+        name = value.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise SchemaError("env condition needs a variable name")
+        equals = value.get("equals")
+        if equals is not None and not isinstance(equals, str):
+            raise SchemaError("env condition equals must be text")
+
+
+def validate_extension_fields(extras: dict, *, app_port: int | None = None, key: str | None = None) -> None:
+    """Validate known execution extension fields while keeping unknown keys."""
+    if "readiness" in extras:
+        _validate_readiness_field(extras["readiness"], app_port=app_port)
+    if "on_failure" in extras:
+        _validate_on_failure_field(extras["on_failure"])
+    if "condition" in extras:
+        _validate_condition_field(extras["condition"])
+    if "when" in extras:
+        _validate_condition_field(extras["when"])
+    if "stage" in extras and extras["stage"] is not None:
+        stage = extras["stage"]
+        if isinstance(stage, bool) or not (
+            isinstance(stage, int) or (isinstance(stage, str) and stage.strip())
+        ):
+            raise SchemaError("stage must be an integer or non-empty text")
+    if "depends_on" in extras and extras["depends_on"] is not None:
+        depends = extras["depends_on"]
+        if not isinstance(depends, list):
+            raise SchemaError("depends_on must be a list of step keys")
+        for entry in depends:
+            if not isinstance(entry, str) or not entry.strip():
+                raise SchemaError("depends_on entries must be non-empty step keys")
+        if key is not None and key in depends:
+            raise SchemaError(f"Step '{key}' must not depend on itself")
+
+
 @dataclass
 class SequenceEntry:
     """Validated full runtime description of one program in the lineup."""
@@ -148,6 +340,7 @@ class SequenceEntry:
             self.command = _as_str(self.command, "command")
         if not isinstance(self.extras, dict):
             raise SchemaError("extras must be an object")
+        validate_extension_fields(self.extras, app_port=self.port, key=self.key)
 
     def to_app_dict(self) -> dict:
         from .catalog import _app
@@ -176,7 +369,7 @@ class SequenceEntry:
         return app
 
     @classmethod
-    def from_dict(cls, data: dict) -> "SequenceEntry":
+    def from_dict(cls, data: dict) -> SequenceEntry:
         if not isinstance(data, dict):
             raise SchemaError("Sequence entry must be an object")
         extras = {k: v for k, v in data.items() if k not in STANDARD_APP_KEYS}
@@ -207,7 +400,7 @@ class SequenceEntry:
         )
 
     @classmethod
-    def from_app(cls, app: dict) -> "SequenceEntry":
+    def from_app(cls, app: dict) -> SequenceEntry:
         return cls.from_dict(app)
 
 
@@ -239,7 +432,7 @@ class AppSettings:
             raise SchemaError("telemetry_interval_ms must be a positive integer")
 
     @classmethod
-    def from_dict(cls, data: dict) -> "AppSettings":
+    def from_dict(cls, data: dict) -> AppSettings:
         if not isinstance(data, dict):
             raise SchemaError("Settings must be an object")
         return cls(
@@ -312,6 +505,12 @@ def validate_sequence_entry(item: Any) -> dict:
         normalized["mark"] = _as_str(item["mark"], "mark")
     if "detail" in item:
         normalized["detail"] = _as_str(item["detail"], "detail")
+    extend_extras = {key: item[key] for key in item if key not in STANDARD_APP_KEYS}
+    validate_extension_fields(
+        extend_extras,
+        app_port=normalized.get("port"),
+        key=normalized["key"],
+    )
     return normalized
 
 
