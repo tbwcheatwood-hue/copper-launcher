@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "copper-launcher"
+version = "0.2.0"
+description = "Native desktop startup launcher with readiness checks and sequences"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.6",
+    "psutil>=5.9",
+    "requests>=2.31",
+]
+classifiers = [
+    "Environment :: X11 Applications :: Qt",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Desktop Environment",
+    "Topic :: Utilities",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "PyYAML>=6",
+]
+build = [
+    "setuptools>=68",
+    "wheel",
+]
+
+[project.scripts]
+copper-launcher = "copper_launcher.cli:main"
+copper-launcher-gui = "copper_launcher.app:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["copper_launcher*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+copper_launcher = [
+    "assets/*.png",
+    "assets/*.svg",
+    "assets/fonts/*.ttf",
+    "assets/fonts/*.txt",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+extend-exclude = [".venv", "build", "dist", ".ruff_cache", ".pytest_cache", "*.egg-info"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "W"]
