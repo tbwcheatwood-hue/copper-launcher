@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..config.constants import LAUNCH_GAP_SEC
+from ..config.profiles import ProfileStore
 from ..config.resolvers import clear_resolved_cache
 from ..config.store import load_sequence, save_sequence
 
@@ -31,6 +32,7 @@ class LauncherState:
             self.apps = []
         self.stop_on_failure = stop_on_failure
         self.launch_gap_sec = launch_gap_sec
+        self._profile_store: ProfileStore | None = None
 
     def path(self) -> Path:
         from ..config.paths import sequence_path
@@ -59,3 +61,42 @@ class LauncherState:
 
     def clear_cache(self) -> None:
         clear_resolved_cache()
+
+    # ------------------------------------------------------------------
+    # Profiles
+    # ------------------------------------------------------------------
+
+    def profile_store(self) -> ProfileStore:
+        """Return the profile store for this state, seeding defaults lazily."""
+
+        if self._profile_store is None:
+            if self.sequence_path is not None:
+                sequence_file = self.path()
+                store = ProfileStore(
+                    base_dir=sequence_file.parent / "profiles",
+                    sequence_path=sequence_file,
+                )
+            else:
+                store = ProfileStore()
+            store.ensure_defaults()
+            self._profile_store = store
+        return self._profile_store
+
+    # Alias matching the profile API naming used by callers.
+    def profiles_store(self) -> ProfileStore:
+        return self.profile_store()
+
+    def list_profiles(self) -> list[str]:
+        return self.profile_store().list_profiles()
+
+    def active_profile(self) -> str:
+        return self.profile_store().get_active_profile()
+
+    def switch_profile(self, name: str) -> list[dict]:
+        """Hot-switch to another profile, update apps and persist the sequence."""
+
+        store = self.profile_store()
+        apps = store.switch_profile(name)
+        self.apps[:] = apps
+        clear_resolved_cache()
+        return list(self.apps)

@@ -69,11 +69,35 @@ QLabel#statusPill {
     color: #9AA3B2;
     border: 1px solid rgba(255, 255, 255, 0.08);
 }
-QLabel#statusPill[state="pending"] { color: #9AA3B2; }
-QLabel#statusPill[state="checking"] { color: #E4D9FF; border: 1px solid #9D7BFF; background: #161222; }
+QLabel#statusPill[state="pending"], QLabel#statusPill[state="stopped"] { color: #9AA3B2; }
+QLabel#statusPill[state="checking"], QLabel#statusPill[state="starting"] { color: #E4D9FF; border: 1px solid #9D7BFF; background: #161222; }
 QLabel#statusPill[state="launching"] { color: #F4EEFF; border: 1px solid #9D7BFF; background: #241C38; }
-QLabel#statusPill[state="verified"] { color: #E7F4E8; border: 1px solid #7A9E7E; background: #18211C; }
-QLabel#statusPill[state="failed"] { color: #F0C9C9; border: 1px solid #A86464; background: #221416; }
+QLabel#statusPill[state="verified"], QLabel#statusPill[state="running"] { color: #E7F4E8; border: 1px solid #7A9E7E; background: #18211C; }
+QLabel#statusPill[state="failed"], QLabel#statusPill[state="errored"] { color: #F0C9C9; border: 1px solid #A86464; background: #221416; }
+QLabel#stateDot {
+    border-radius: 5px;
+    background-color: #5A6270;
+}
+QLabel#stateDot[state="stopped"] { background-color: #5A6270; }
+QLabel#stateDot[state="starting"] { background-color: #9D7BFF; }
+QLabel#stateDot[state="running"] { background-color: #7A9E7E; }
+QLabel#stateDot[state="errored"] { background-color: #A86464; }
+QLabel#telemetryBadge {
+    color: #B8C0D0;
+    background-color: #0E1015;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 6px;
+    padding: 2px 6px;
+}
+QLabel#profileLabel {
+    color: #7A9E7E;
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    font-size: 11px;
+    letter-spacing: 1.4px;
+}
+QLabel#profileFeedback { color: #9AA3B2; font-size: 12px; }
+QLabel#profileFeedback[tone="ok"] { color: #D5E6D6; }
+QLabel#profileFeedback[tone="error"] { color: #F0C9C9; }
 QPlainTextEdit#logView {
     background: #0E1015;
     color: #D5D8E4;
