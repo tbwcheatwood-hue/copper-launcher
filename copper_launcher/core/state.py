@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from ..config.constants import LAUNCH_GAP_SEC
 from ..config.profiles import ProfileStore
 from ..config.resolvers import clear_resolved_cache
-from ..config.store import load_sequence, save_sequence
+from ..config.store import atomic_write_json, load_sequence, save_sequence
 
 
 class LauncherState:
@@ -33,8 +34,10 @@ class LauncherState:
         self.stop_on_failure = stop_on_failure
         self.launch_gap_sec = launch_gap_sec
         self.minimize_to_tray = False
+        self.notifications = True
         self.pinned: list[str] = ["launch", "recheck"]
         self._profile_store: ProfileStore | None = None
+        self._load_settings()
 
     def path(self) -> Path:
         from ..config.paths import sequence_path
@@ -43,6 +46,38 @@ class LauncherState:
 
     def save(self) -> str | None:
         return save_sequence(self.apps, self.path())
+
+    def _settings_path(self) -> Path:
+        return self.path().parent / "settings.json"
+
+    def _load_settings(self) -> None:
+        path = self._settings_path()
+        if not path.is_file():
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            return
+        if isinstance(data, dict) and isinstance(data.get("notifications"), bool):
+            self.notifications = data["notifications"]
+
+    def set_notifications(self, enabled: bool) -> str | None:
+        self.notifications = bool(enabled)
+        path = self._settings_path()
+        data: dict = {}
+        if path.is_file():
+            try:
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, UnicodeDecodeError):
+                loaded = None
+            if isinstance(loaded, dict):
+                data = dict(loaded)
+        data["notifications"] = self.notifications
+        try:
+            atomic_write_json(path, data)
+        except OSError as exc:
+            return str(exc)
+        return None
 
     def reload(self) -> None:
         self.warnings.clear()

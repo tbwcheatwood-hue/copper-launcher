@@ -44,6 +44,7 @@ class _Mechanical(QWidget):
         self._anim.valueChanged.connect(self._set_depth)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleDescription("Press Space or Enter to activate.")
         self.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
 
     def _set_depth(self, value) -> None:
@@ -102,6 +103,8 @@ class GlowSwitch(_Mechanical):
         self._border_key = None
         self._border = None
         self._arm(90, 140)
+        self.setAccessibleName(text)
+        self.setAccessibleDescription("Primary action button. Press Space or Enter to activate.")
         self.setMinimumHeight(56)
         hint = self.sizeHint()
         self.setMinimumWidth(max(168, hint.width()))
@@ -277,8 +280,16 @@ class DetentToggle(_Mechanical):
         self._led = led
         self._arm(70, 120)
         self._depth = 1.0 if self._on else 0.0
+        self.setAccessibleName(label)
+        self._update_accessible_state()
         self.setMinimumSize(150, 52)
         self.setMinimumWidth(150)
+
+    def _update_accessible_state(self) -> None:
+        state = "on" if self._on else "off"
+        self.setAccessibleDescription(
+            f"Toggle button, currently {state}. Press Space or Enter to switch."
+        )
 
     def text(self) -> str:
         return self._label
@@ -292,6 +303,7 @@ class DetentToggle(_Mechanical):
             self._travel_to(1.0 if checked else 0.0)
             return
         self._on = checked
+        self._update_accessible_state()
         self._travel_to(1.0 if checked else 0.0)
         self.toggled.emit(self._on)
 
@@ -410,6 +422,9 @@ class UtilityKeycap(_Mechanical):
         self._label = label
         self._shortcut = shortcut
         self._arm(50, 80)
+        self.setAccessibleName(label)
+        if len(shortcut) == 1 and shortcut.isalpha():
+            self.setAccessibleDescription(f"Button. Shortcut key {shortcut}.")
         self.setMinimumHeight(46)
         self.setMinimumWidth(self.sizeHint().width())
 
@@ -512,6 +527,7 @@ class Sparkle(QWidget):
     def __init__(self, icon_path: Path, parent: QWidget | None = None):
         super().__init__(parent)
         self.setFixedSize(36, 36)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._icon = QIcon(str(icon_path)) if Path(icon_path).is_file() else QIcon()
 
     def paintEvent(self, event) -> None:  # noqa: N802
@@ -558,6 +574,7 @@ class Monogram(QWidget):
         self._fill = QColor("#7A9E7E" if patina else "#9D7BFF")
         self._ink = QColor("#0E1015")
         self.setFixedSize(40, 40)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)

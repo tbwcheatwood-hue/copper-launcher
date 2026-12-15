@@ -185,14 +185,44 @@ class TrayController:
         self.state = state
         self.update_menu()
 
-    def notify(self, title: str, message: str, timeout_ms: int = 3500) -> None:
-        if not self.available:
+    def _notifications_enabled(self) -> bool:
+        if self.state is None:
+            return True
+        return bool(getattr(self.state, "notifications", True))
+
+    def set_notifications(self, enabled: bool) -> None:
+        state = self.state
+        error = None
+        setter = getattr(state, "set_notifications", None)
+        if callable(setter):
+            error = setter(bool(enabled))
+        elif state is not None:
+            try:
+                state.notifications = bool(enabled)
+            except (AttributeError, TypeError):
+                pass
+        if error:
+            self._call_window(("append_log",), f"Could not save notification setting: {error}")
+        self.update_menu()
+
+    def notify(
+        self,
+        title: str,
+        message: str,
+        timeout_ms: int = 3500,
+        *,
+        warning: bool = False,
+    ) -> None:
+        if not self.available or not self._notifications_enabled():
             return
         try:
             if hasattr(self._tray, "supportsMessages") and self._tray.supportsMessages():
-                self._tray.showMessage(
-                    title, message, QSystemTrayIcon.MessageIcon.Information, timeout_ms
+                icon = (
+                    QSystemTrayIcon.MessageIcon.Warning
+                    if warning
+                    else QSystemTrayIcon.MessageIcon.Information
                 )
+                self._tray.showMessage(title, message, icon, timeout_ms)
             else:
                 self._tray.showMessage(title, message)
         except Exception:
@@ -413,6 +443,13 @@ class TrayController:
         menu.addSeparator()
         self._add_action(menu, "Launch Sequence", self.launch_sequence)
         self._add_action(menu, "Re-check", self.recheck)
+        self._add_action(
+            menu,
+            "Desktop Notifications",
+            lambda: self.set_notifications(not self._notifications_enabled()),
+            checkable=True,
+            checked=self._notifications_enabled(),
+        )
 
         profiles = _profile_names(self.state)
         if profiles:

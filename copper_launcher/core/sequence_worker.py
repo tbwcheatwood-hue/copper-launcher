@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QThread, Signal
 
 from ..config.constants import LAUNCH_GAP_SEC
+from .process import ProcessManager
 from .runner import CancellationToken
 from .sequence import SequenceCallbacks, SequenceResult, SequentialSequenceEngine
 
@@ -25,6 +26,7 @@ class LaunchWorker(QThread):
         launch_gap_sec: float = LAUNCH_GAP_SEC,
         token: CancellationToken | None = None,
         dry_run: bool = False,
+        process_manager: ProcessManager | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -34,6 +36,7 @@ class LaunchWorker(QThread):
         self.launch_gap_sec = launch_gap_sec
         self.token = token or CancellationToken()
         self.dry_run = bool(dry_run)
+        self.process_manager = process_manager
         self.result: SequenceResult | None = None
 
     def cancel(self) -> None:
@@ -48,6 +51,7 @@ class LaunchWorker(QThread):
         )
         engine = SequentialSequenceEngine(
             self.apps,
+            self.process_manager,
             stop_on_failure=self.stop_on_failure,
             launch_gap_sec=self.launch_gap_sec,
         )

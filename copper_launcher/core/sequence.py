@@ -481,6 +481,9 @@ class SequentialSequenceEngine(SequenceEngine):
             return self._run_dry(selected, callbacks)
         with self._runtime_lock:
             self._runtimes = {}
+        begin_run = getattr(self.process_manager, "begin_run", None)
+        if callable(begin_run):
+            begin_run()
         result = SequenceResult(success=True)
         try:
             validate_sequence_specs(self.apps, selected)
@@ -1087,6 +1090,9 @@ class SequentialSequenceEngine(SequenceEngine):
             callbacks.log(f"spawn returned failure for {name}.")
             return False, FAILED
         callbacks.log(f"Detached pid {pid}.")
+        record_spawn = getattr(self.process_manager, "record_spawn", None)
+        if callable(record_spawn):
+            record_spawn(app, pid)
         if self._wait_ready(app, index, callbacks, token, pid=pid):
             return True, VERIFIED
         self._drain_log(callbacks, index)

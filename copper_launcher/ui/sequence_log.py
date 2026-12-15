@@ -51,6 +51,7 @@ class StepLogPane(QFrame):
         self.toggle_button.setCheckable(True)
         self.toggle_button.setChecked(True)
         self.toggle_button.setAutoRaise(True)
+        self.toggle_button.setAccessibleName(f"Collapse or expand {name} log")
         self.toggle_button.setToolTip("Collapse or expand this step's log")
         self.toggle_button.clicked.connect(self._on_toggle)
         header.addWidget(self.toggle_button)
@@ -66,16 +67,19 @@ class StepLogPane(QFrame):
 
         self.start_button = QPushButton("Start")
         self.start_button.setObjectName("stepStartButton")
+        self.start_button.setAccessibleName(f"Start {name}")
         self.start_button.setToolTip(f"Start {name}")
         header.addWidget(self.start_button)
 
         self.stop_button = QPushButton("Stop")
         self.stop_button.setObjectName("stepStopButton")
+        self.stop_button.setAccessibleName(f"Stop {name}")
         self.stop_button.setToolTip(f"Stop {name}")
         header.addWidget(self.stop_button)
 
         self.restart_button = QPushButton("Restart")
         self.restart_button.setObjectName("stepRestartButton")
+        self.restart_button.setAccessibleName(f"Restart {name}")
         self.restart_button.setToolTip(f"Restart {name}")
         header.addWidget(self.restart_button)
         root.addLayout(header)
@@ -141,6 +145,10 @@ class StepLogPane(QFrame):
     def set_name(self, name: str) -> None:
         self.name = name
         self.title_label.setText(name)
+        self.toggle_button.setAccessibleName(f"Collapse or expand {name} log")
+        self.start_button.setAccessibleName(f"Start {name}")
+        self.stop_button.setAccessibleName(f"Stop {name}")
+        self.restart_button.setAccessibleName(f"Restart {name}")
 
 
 class SequenceLogPanel(QWidget):

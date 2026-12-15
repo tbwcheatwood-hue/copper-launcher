@@ -185,6 +185,15 @@ def test_install_and_uninstall_smoke_in_temporary_home(tmp_path, clean_subproces
     assert not (Path(env["XDG_DATA_HOME"]) / "copper-launcher").exists()
 
 
+def test_ci_workflow_runs_lint_tests_and_package_build():
+    workflow = REPO_ROOT / ".github" / "workflows" / "checks.yml"
+    assert workflow.is_file()
+    text = workflow.read_text(encoding="utf-8")
+    assert "ruff check ." in text
+    assert "pytest" in text
+    assert "scripts/build-package.sh" in text
+
+
 def test_build_package_script_produces_reproducible_deb(tmp_path):
     if shutil.which("dpkg-deb") is None:
         pytest.skip("dpkg-deb is not installed")

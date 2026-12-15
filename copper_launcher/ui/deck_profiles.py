@@ -45,6 +45,8 @@ class ProfileSelector(QWidget):
         self.label.setObjectName("profileLabel")
         self.combo = QComboBox()
         self.combo.setMinimumWidth(140)
+        self.combo.setAccessibleName("Active profile")
+        self.combo.setAccessibleDescription("Choose the active launcher profile")
         self.combo.setToolTip("Switch the active launcher profile")
         self.combo.currentTextChanged.connect(self._on_text_changed)
         layout.addWidget(self.label)

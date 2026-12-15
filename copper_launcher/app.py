@@ -9,9 +9,11 @@ from __future__ import annotations
 import os
 import sys
 import time
+from pathlib import Path
 
 from . import __version__
 from .config.constants import AUTO_START_FLAG, INSTALL_HELP
+from .core import ipc
 from .core.state import LauncherState
 
 
@@ -22,6 +24,15 @@ def _parse_flags(args: list[str]) -> dict[str, bool]:
         "background": "--background" in args or "--daemon" in args,
         "minimize_to_tray": "--minimize-to-tray" in args,
     }
+
+
+def _show_running_instance(path: Path | str | None = None) -> bool:
+    """Ask an already running launcher window to show itself."""
+    try:
+        response = ipc.send_request("show", socket_path=path, timeout=1.5)
+    except ipc.IPCError:
+        return False
+    return bool(response.get("ok"))
 
 
 def _run_smoke(window, app) -> int:
@@ -95,6 +106,9 @@ def main(argv: list[str] | None = None) -> int:
     state.minimize_to_tray = bool(minimize_to_tray or background)
     window = CopperLauncher(state)
     ipc_server = attach_ipc(window, state)
+    if ipc_server is None and _show_running_instance():
+        window.close()
+        return 0
     tray = install_tray(window, state)
     window.tray = tray
 

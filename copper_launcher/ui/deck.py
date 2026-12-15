@@ -116,10 +116,12 @@ class AppCard(QFrame):
         layout.addWidget(self.status_lbl)
 
         self.launch_button = UtilityKeycap("Launch", "⏎")
+        self.launch_button.setAccessibleName(f"Launch {app['name']}")
         self.launch_button.clicked.connect(lambda: self.launch_clicked.emit(self.index))
         layout.addWidget(self.launch_button)
 
         self.remove_button = UtilityKeycap("Remove", "×")
+        self.remove_button.setAccessibleName(f"Remove {app['name']}")
         self.remove_button.clicked.connect(lambda: self.remove_clicked.emit(self.index))
         layout.addWidget(self.remove_button)
 

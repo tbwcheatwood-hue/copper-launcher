@@ -12,8 +12,10 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from ..config.constants import LOG_MAX_AGE_DAYS, LOG_MAX_BYTES
 from ..config.paths import log_dir
 from ..config.resolvers import resolved_command
+from .ownership import ProcessOwnership
 from .probes import (
     Probe,
     command_exists,
@@ -44,10 +46,62 @@ class LogTail:
         return data
 
 
+def prune_logs(
+    directory: Path,
+    *,
+    max_age_days: float = LOG_MAX_AGE_DAYS,
+    now: float | None = None,
+) -> list[Path]:
+    """Remove log files older than ``max_age_days`` and return their paths."""
+    directory = Path(directory)
+    current = time.time() if now is None else now
+    cutoff = current - max(float(max_age_days), 0.0) * 86400
+    removed: list[Path] = []
+    try:
+        candidates = list(directory.glob("*.log"))
+    except OSError:
+        return removed
+    for path in candidates:
+        try:
+            if path.stat().st_mtime >= cutoff:
+                continue
+            path.unlink()
+            removed.append(path)
+        except OSError:
+            continue
+    return removed
+
+
+def trim_log(path: Path, max_bytes: int = LOG_MAX_BYTES) -> None:
+    """Keep only the most recent part of a log file when it grows too large."""
+    path = Path(path)
+    if max_bytes <= 0:
+        return
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return
+    if size <= max_bytes:
+        return
+    keep = max(max_bytes // 2, 1)
+    try:
+        with path.open("rb") as handle:
+            handle.seek(size - keep)
+            data = handle.read()
+        if b"\n" in data:
+            data = data.split(b"\n", 1)[1]
+        with path.open("wb") as handle:
+            handle.write(data)
+    except OSError:
+        return
+
+
 def prepare_log(app: dict, log_root: Path | None = None) -> Path:
     directory = Path(log_root) if log_root is not None else log_dir()
     directory.mkdir(parents=True, exist_ok=True)
+    prune_logs(directory)
     path = directory / f"{app['key']}.log"
+    trim_log(path)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(f"\n--- launch {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n")
     return path
@@ -333,10 +387,35 @@ class ManagedProcess:
 class ProcessManager:
     """Facade over command resolution, process probing, logs and spawning."""
 
-    def __init__(self, log_root: Path | None = None):
+    def __init__(
+        self,
+        log_root: Path | None = None,
+        ownership: ProcessOwnership | None = None,
+    ):
         self.log_root = Path(log_root) if log_root is not None else None
+        self.ownership = ownership
+        self._run_id: str | None = None
+        self._run_lock = threading.Lock()
         self._tracked: dict[str, ManagedProcess] = {}
         self._tracked_lock = threading.Lock()
+
+    def begin_run(self) -> str | None:
+        """Start a logical run so every spawned process can be undone later."""
+        if self.ownership is None:
+            return None
+        run_id = self.ownership.begin_run()
+        with self._run_lock:
+            self._run_id = run_id
+        return run_id
+
+    def record_spawn(self, app: dict, pid: int):
+        if self.ownership is None:
+            return None
+        with self._run_lock:
+            run_id = self._run_id
+        if not run_id:
+            return None
+        return self.ownership.record(run_id, app, pid)
 
     def resolve(self, app: dict, refresh: bool = False) -> tuple[list[str] | None, list[str]]:
         return resolved_command(app, refresh=refresh)

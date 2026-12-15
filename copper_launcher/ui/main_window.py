@@ -8,7 +8,7 @@ from pathlib import Path
 
 import psutil
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -32,7 +32,8 @@ from ..config.constants import (
 from ..config.paths import asset_path
 from ..core.check_worker import SystemCheckWorker
 from ..core.monitor import format_telemetry
-from ..core.process import terminate_process_group
+from ..core.ownership import OwnedProcess, ProcessOwnership
+from ..core.process import ProcessManager, terminate_process_group
 from ..core.runner import TaskRunner
 from ..core.sequence_worker import LaunchWorker
 from ..core.state import LauncherState
@@ -56,6 +57,8 @@ class CopperLauncher(QWidget):
     def __init__(self, state: LauncherState | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.state = state if state is not None else LauncherState()
+        self.ownership = ProcessOwnership()
+        self.process_manager = ProcessManager(ownership=self.ownership)
         self.setObjectName("root")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setWindowTitle("Copper Launcher")
@@ -71,6 +74,8 @@ class CopperLauncher(QWidget):
         self._closing = False
         self._force_close = False
         self._busy = False
+        self._undo_available = False
+        self._shortcut_actions: dict[str, QAction] = {}
         self.cards: list[AppCard] = []
         self._active_log_key: str | None = None
         self._pending_restart: int | None = None
@@ -126,6 +131,9 @@ class CopperLauncher(QWidget):
         self.sequence_button.clicked.connect(self.edit_sequence)
         self.dry_run_button = UtilityKeycap("Dry run", "D")
         self.dry_run_button.clicked.connect(self.run_dry_run)
+        self.undo_button = UtilityKeycap("Undo run", "U")
+        self.undo_button.setToolTip("Stop the programs started in the last run")
+        self.undo_button.clicked.connect(self.undo_last_run)
         self.profile_selector = ProfileSelector()
         self.profile_selector.profile_changed.connect(self._on_profile_selected)
         self.profiles_button = UtilityKeycap("Profiles", "P")
@@ -151,7 +159,11 @@ class CopperLauncher(QWidget):
 
         self.launch_button = GlowSwitch("Launch Sequence")
         self.launch_button.clicked.connect(self.start_sequence)
-        deck_layout.addWidget(self.launch_button)
+        launch_row = QHBoxLayout()
+        launch_row.addWidget(self.launch_button)
+        launch_row.addStretch(1)
+        launch_row.addWidget(self.undo_button, alignment=Qt.AlignmentFlag.AlignVCenter)
+        deck_layout.addLayout(launch_row)
         root.addWidget(deck)
 
         telemetry = QFrame()
@@ -242,6 +254,38 @@ class CopperLauncher(QWidget):
         self._timer.setInterval(TELEMETRY_INTERVAL_MS)
         self._timer.timeout.connect(lambda: self.recheck(refresh=False, announce=False))
         self._timer.start()
+        self._install_shortcuts()
+        self._refresh_undo_button()
+
+    def _install_shortcuts(self) -> None:
+        bindings = (
+            ("R", self.recheck_button, lambda: self.recheck(refresh=True, announce=True)),
+            ("S", self.sequence_button, self.edit_sequence),
+            ("D", self.dry_run_button, self.run_dry_run),
+            ("P", self.profiles_button, self.edit_profiles),
+            ("U", self.undo_button, self.undo_last_run),
+        )
+        for letter, button, callback in bindings:
+            action = QAction(self)
+            action.setShortcut(QKeySequence(letter))
+            action.triggered.connect(self._shortcut_handler(button, callback))
+            self.addAction(action)
+            self._shortcut_actions[letter] = action
+
+    @staticmethod
+    def _shortcut_handler(button, callback):
+        def run() -> None:
+            if button.isEnabled():
+                callback()
+
+        return run
+
+    def _refresh_undo_button(self) -> None:
+        try:
+            self._undo_available = self.ownership.has_undoable()
+        except Exception:  # noqa: BLE001 - undo state must not break the deck
+            self._undo_available = False
+        self.undo_button.setEnabled(self._undo_available and not self._busy)
 
     def _on_telemetry_latch(self, engaged: bool) -> None:
         if engaged:
@@ -498,30 +542,89 @@ class CopperLauncher(QWidget):
         for key, name, spec in entries:
             keys.append(key)
             try:
-                pids = self._matching_pids(spec)
+                owned = self.ownership.live_entries(key=key)
             except Exception as exc:  # noqa: BLE001 - report to the user in the log
-                messages.append(f"Could not inspect {name}: {exc}")
-                continue
-            if not pids:
-                messages.append(f"No running process found for {name}.")
-                continue
-            for pid in pids:
+                messages.append(f"Could not read launcher process records for {name}: {exc}")
+                owned = []
+            owned_pids = {entry.pid for entry in owned}
+            for entry in owned:
                 try:
-                    stopped = terminate_process_group(pid, grace_sec=3.0)
+                    stopped = terminate_process_group(entry.pid, grace_sec=3.0)
                 except Exception as exc:  # noqa: BLE001 - report to the user in the log
-                    messages.append(f"Could not stop {name} (pid {pid}): {exc}")
+                    messages.append(f"Could not stop {name} (pid {entry.pid}): {exc}")
                     continue
                 if stopped:
-                    messages.append(f"Stopped {name} (pid {pid}).")
+                    messages.append(f"Stopped {name} (pid {entry.pid}).")
+                    self.ownership.forget([entry.pid])
                 else:
-                    messages.append(f"{name} (pid {pid}) did not stop.")
+                    messages.append(f"{name} (pid {entry.pid}) did not stop.")
+            other: list[int] = []
+            try:
+                other = [
+                    pid for pid in self._matching_pids(spec) if pid not in owned_pids
+                ]
+            except Exception as exc:  # noqa: BLE001 - report to the user in the log
+                messages.append(f"Could not inspect other processes for {name}: {exc}")
+            if not owned and not other:
+                messages.append(f"No running process found for {name}.")
+            elif not owned:
+                pids_text = ", ".join(str(pid) for pid in other)
+                messages.append(
+                    f"No launcher-owned process for {name}. Left matching pid(s) {pids_text} alone."
+                )
+            elif other:
+                pids_text = ", ".join(str(pid) for pid in other)
+                messages.append(
+                    f"Left other matching process(es) for {name} alone: pid {pids_text}."
+                )
         return {"keys": keys, "restart": restart, "messages": messages}
+
+    def undo_last_run(self) -> None:
+        if self._closing:
+            return
+        if self._busy:
+            self.append_log("Wait for the launch to finish before undoing.")
+            return
+        entries = self.ownership.last_run_entries()
+        if not entries:
+            self.append_log("Nothing from the last run is still running.")
+            self._refresh_undo_button()
+            return
+        self.append_log(f"Undoing the last run for {len(entries)} program(s).")
+        self.undo_button.setEnabled(False)
+        self._tasks.submit(
+            self._undo_worker,
+            entries,
+            on_done=self._stop_notifier.finished.emit,
+            on_error=lambda exc: self._stop_notifier.finished.emit(
+                {"keys": [], "restart": False, "messages": [f"Undo failed: {exc}"]}
+            ),
+            name="copper-undo",
+        )
+
+    def _undo_worker(self, entries: list[OwnedProcess]) -> dict:
+        messages: list[str] = []
+        keys: list[str] = []
+        for entry in reversed(entries):
+            keys.append(entry.key)
+            try:
+                stopped = terminate_process_group(entry.pid, grace_sec=3.0)
+            except Exception as exc:  # noqa: BLE001 - report to the user in the log
+                messages.append(f"Could not undo {entry.name} (pid {entry.pid}): {exc}")
+                continue
+            if stopped:
+                messages.append(f"Undid {entry.name} (pid {entry.pid}).")
+                self.ownership.forget([entry.pid])
+            else:
+                messages.append(f"{entry.name} (pid {entry.pid}) did not stop.")
+        return {"keys": keys, "restart": False, "messages": messages}
 
     def _on_stop_finished(self, result: object) -> None:
         if self._closing or not isinstance(result, dict):
             return
         for message in result.get("messages") or []:
             self.append_log(str(message))
+        self._refresh_undo_button()
         keys = list(result.get("keys") or [])
         if not result.get("restart"):
             return
@@ -761,17 +864,35 @@ class CopperLauncher(QWidget):
             stop_on_failure=self.state.stop_on_failure,
             launch_gap_sec=self.state.launch_gap_sec,
             dry_run=dry_run,
+            process_manager=self.process_manager,
             parent=self,
         )
         worker.log_line.connect(self.append_log)
         worker.status.connect(self._on_launch_status)
         worker.progress.connect(self._on_progress)
-        worker.notified.connect(lambda message: self.append_log(f"Notification: {message}"))
+        worker.notified.connect(self._on_worker_notified)
         worker.finished.connect(self._on_launch_thread_done)
         worker.start()
         self._launch = worker
         if indices and 0 <= indices[0] < len(self.cards):
             self.scroll.ensureWidgetVisible(self.cards[indices[0]])
+
+    def _on_worker_notified(self, message: str) -> None:
+        text = str(message)
+        self.append_log(f"Notification: {text}")
+        self._notify_tray(text)
+
+    def _notify_tray(self, message: str, *, warning: bool = False) -> None:
+        tray = getattr(self, "tray", None)
+        notify = getattr(tray, "notify", None)
+        if not callable(notify):
+            return
+        try:
+            notify("Copper Launcher", message, warning=warning)
+        except TypeError:
+            notify("Copper Launcher", message)
+        except RuntimeError:
+            pass
 
     def _on_progress(self, completed: int, total: int) -> None:
         if self._closing:
@@ -817,6 +938,7 @@ class CopperLauncher(QWidget):
                 pane.set_status("running")
             else:
                 pane.set_status("stopped")
+        failed: list[str] = []
         if dry_run:
             self.set_badge("Dry run", "ok")
             self.append_log("Dry run finished.")
@@ -842,6 +964,14 @@ class CopperLauncher(QWidget):
                 self.append_log("Launch finished.")
             verified = sum(card.status_text == VERIFIED for card in self.cards)
             self.step_label.setText(f"{verified} / {len(self.cards)} verified")
+            if failed:
+                self._notify_tray(
+                    "Launch finished with failures: " + ", ".join(failed) + ".",
+                    warning=True,
+                )
+            else:
+                self._notify_tray(f"Launch finished. {verified} / {len(self.cards)} verified.")
+        self._refresh_undo_button()
         pending = self._pending_restart
         self._pending_restart = None
         if pending is not None:
@@ -852,6 +982,7 @@ class CopperLauncher(QWidget):
         self.recheck_button.setEnabled(enabled)
         self.sequence_button.setEnabled(enabled)
         self.dry_run_button.setEnabled(enabled)
+        self.undo_button.setEnabled(enabled and self._undo_available)
         self.profile_selector.setEnabled(enabled)
         self.profiles_button.setEnabled(enabled)
         self.telemetry_toggle.setEnabled(enabled)
@@ -879,9 +1010,15 @@ class CopperLauncher(QWidget):
         self._closing = True
         self._timer.stop()
         for worker in (self._check, self._launch):
-            if worker and worker.isRunning():
-                worker.cancel()
-                worker.wait(4000)
+            is_running = getattr(worker, "isRunning", None)
+            if worker is None or not callable(is_running) or not is_running():
+                continue
+            cancel = getattr(worker, "cancel", None)
+            if callable(cancel):
+                cancel()
+            wait = getattr(worker, "wait", None)
+            if callable(wait):
+                wait(4000)
         if hasattr(self, "telemetry_badges"):
             self.telemetry_badges.stop()
         server = getattr(self, "ipc_server", None)

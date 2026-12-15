@@ -34,6 +34,7 @@ Usage:
   copper-launcher status [--json]
   copper-launcher profile [NAME]
   copper-launcher show
+  copper-launcher doctor [--json]
   copper-launcher quit
 
 Global options:
@@ -95,6 +96,8 @@ def _build_parser() -> argparse.ArgumentParser:
     profile.add_argument("name", nargs="?", default=None, help="profile name")
 
     sub.add_parser("show", help="show and focus the launcher window")
+    doctor = sub.add_parser("doctor", help="check local installation and desktop integration")
+    doctor.add_argument("--json", action="store_true", help="print the checks as JSON")
     sub.add_parser("quit", help="quit the running launcher")
     return parser
 
@@ -220,6 +223,10 @@ def main(argv: list[str] | None = None) -> int:
     if not parsed.command:
         parser.print_help()
         return 0
+    if parsed.command == "doctor":
+        from .doctor import run_doctor
+
+        return run_doctor(as_json=bool(getattr(parsed, "json", False)))
     override = socket_override or parsed.socket
     return _dispatch_client(parsed.command, parsed, override)
 

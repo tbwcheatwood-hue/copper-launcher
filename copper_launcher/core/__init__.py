@@ -1,5 +1,6 @@
 """Core launcher logic (Qt-free unless a module explicitly imports PySide6)."""
 
+from .ownership import OwnedProcess, ProcessOwnership
 from .probes import (
     Probe,
     command_exists,
@@ -21,8 +22,10 @@ from .process import (
     ManagedProcess,
     ProcessManager,
     prepare_log,
+    prune_logs,
     spawn_detached,
     terminate_process_group,
+    trim_log,
 )
 from .readiness import (
     HttpHealthGate,
@@ -64,9 +67,11 @@ __all__ = [
     "LauncherState",
     "LogTail",
     "ManagedProcess",
+    "OwnedProcess",
     "Probe",
     "ProcessAliveGate",
     "ProcessManager",
+    "ProcessOwnership",
     "ReadinessError",
     "ReadinessGate",
     "SequenceCallbacks",
@@ -93,11 +98,13 @@ __all__ = [
     "port_connects",
     "prepare_log",
     "process_matches",
+    "prune_logs",
     "run_sequence",
     "service_state",
     "spawn_detached",
     "telemetry_snapshot",
     "terminate_process_group",
+    "trim_log",
     "validate_sequence_specs",
     "validate_step_spec",
     "wait_for_gates",

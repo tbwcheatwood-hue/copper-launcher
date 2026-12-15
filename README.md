@@ -4,7 +4,7 @@ Copper Launcher is a native Ubuntu desktop app that checks the machine, then sta
 
 ![Copper Launcher after a status check. Five of the six default programs are verified running, and YouTube Music is still pending.](docs/images/app.png)
 
-The default lineup is LM Studio, Ollama, Lemonade, YouTube Music, Brave, and Cursor. The window stays responsive while it checks ports and starts each program.
+The default lineup is LM Studio, Ollama, Lemonade, YouTube Music, Brave, and Cursor. The window stays responsive while it checks ports and starts each program. Profiles, live step logs, dry runs, a local IPC command line, and a system tray menu are included.
 
 ## Control deck
 
@@ -17,15 +17,20 @@ Three kinds of controls sit in the deck:
 | **Launch Sequence** | Starts the lineup in order and waits until each step is verified. The rim cycles between violet and sage. |
 | **Re-check** | Reads CPU, fan, memory, GPU, and the ports again without starting anything. |
 | **Sequence** | Opens the editor for the lineup. |
+| **Dry run** | Validates and previews the sequence without starting anything. |
+| **Undo run** | Stops only the programs started in the last run, in reverse order. |
+| **Profiles** | Imports, exports, and switches saved profiles. |
 | **Telemetry** | Latches the live readings on or off. |
 | **Halt on fail** | Stops the sequence at the first program that does not come up. |
-| **Terminal** | Opens or closes the log drawer. |
+| **Terminal** | Opens or closes the log drawer and per-step logs. |
+
+The control keys work from the keyboard too: **R** (Re-check), **S** (Sequence), **D** (Dry run), **P** (Profiles), and **U** (Undo run). Press **Tab** to move through the controls and **Space** or **Enter** to activate one.
 
 Each program card has its own **Launch** and **Remove** keys. Status pills read **Pending**, **Checking...**, **Launching...**, **Verified Running**, or **Failed**.
 
 The strip under the deck shows CPU load, fan speed, memory, GPU, and whether LM Studio (`1234`), Ollama (`11434`), and Lemonade are accepting connections.
 
-## Edit the lineup
+## Edit the lineup and profiles
 
 ![The sequence editor, with the six built-in programs and a form for adding another command.](docs/images/sequence.png)
 
@@ -33,36 +38,60 @@ The strip under the deck shows CPU load, fan speed, memory, GPU, and whether LM 
 
 **Save sequence** writes the lineup to `~/.config/copper-launcher/sequence.json`. **Defaults** restores the original six. Removing a card from the main window saves immediately.
 
+Profiles are saved under `~/.config/copper-launcher/profiles/`. Use the profile selector or the tray menu to switch profiles, and use **Profiles** to import or export a bundle. Only programs started from this app are stopped by **Stop** and **Undo run**; other matching processes are left alone and shown in the log.
+
 ## Install
+
+Requires Python 3.10 or newer, PySide6, psutil, and requests.
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -e .
+.venv/bin/copper-launcher
+```
+
+The root helper `copper_launcher.py` still works from a checkout:
+
+```bash
 .venv/bin/python copper_launcher.py
 ```
 
-Add `--auto-start` to run the sequence as soon as the window opens:
+Use the installer to add the desktop entry, icons, wrapper commands, and optional login autostart:
 
 ```bash
-.venv/bin/python copper_launcher.py --auto-start
+scripts/install.sh --autostart
+scripts/uninstall.sh
 ```
 
-## Pin it to the dock
+Build a Debian package with `scripts/build-package.sh`. Add `--auto-start` to run the sequence when the window opens, or `--background` / `--minimize-to-tray` to start hidden in the tray.
 
-Edit the two paths in `copper-launcher.desktop` so they point at this checkout, then:
+If Copper Launcher is already open, starting it again asks the open window to show itself and exits.
+
+## Command line and tray
+
+Drive the open window over its local socket:
 
 ```bash
-mkdir -p ~/.local/share/applications
-cp copper-launcher.desktop ~/.local/share/applications/
+copper-launcher status
+copper-launcher run [--profile NAME] [--dry-run]
+copper-launcher stop <id>
+copper-launcher profile [NAME]
+copper-launcher show
+copper-launcher quit
 ```
 
-Search for **Copper Launcher** in Activities and pin it.
+Check the local installation and desktop integration:
 
-To start it at login, edit `copper-launcher-autostart.desktop` the same way and copy it to `~/.config/autostart/`. That file already waits 8 seconds and passes `--auto-start`.
+```bash
+copper-launcher doctor
+copper-launcher doctor --json
+```
+
+The system tray menu controls launch, Re-check, profile switching, desktop notifications, and quitting. The desktop notifications check box saves its setting in `~/.config/copper-launcher/settings.json`. Sequence failures and completions also appear as tray notifications.
 
 ## Where to change ports and programs
 
-Overrides for executables, ports, and the built-in catalog are at the top of `copper_launcher.py`.
+Built-in defaults and port numbers are in `copper_launcher/config/constants.py`. The program catalog and drop-in helpers are in `copper_launcher/config/catalog.py`.
 
 | Setting | Default |
 | --- | --- |
@@ -70,9 +99,9 @@ Overrides for executables, ports, and the built-in catalog are at the top of `co
 | Ollama port | `11434` |
 | Lemonade port | `8000` (an existing server on `13305` still counts as running) |
 | YouTube Music | `youtube-music`, a Flatpak, or a Brave app shortcut named YouTube Music |
-| Launch log | `~/.local/state/copper-launcher/logs/` |
+| Launch logs | `~/.local/state/copper-launcher/logs/` |
 
-Ollama is started with `systemctl start ollama` when that service exists. Otherwise the launcher runs `ollama serve`.
+Ollama is started with `systemctl start ollama` when that service exists. Otherwise the launcher runs `ollama serve`. Log files are kept under 1 MB by trimming the oldest part, and files older than 30 days are removed.
 
 ## Fonts
 
