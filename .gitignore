@@ -2,3 +2,10 @@
 __pycache__/
 *.pyc
 *.pyo
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+*.deb
+.coverage

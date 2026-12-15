@@ -4,9 +4,8 @@ Type=Application
 Name=Copper Launcher
 GenericName=Startup Launcher
 Comment=Check ports and launch LM Studio, Ollama, Lemonade, YouTube Music, Brave, Cursor, Cline, and ZCode
-# Replace both paths with the absolute location of this repo on your machine.
-Exec=/absolute/path/to/.venv/bin/python /absolute/path/to/copper_launcher.py
-Icon=/absolute/path/to/copper-launcher.png
+Exec=@EXEC@
+Icon=@ICON@
 Terminal=false
 Categories=Utility;System;
 Keywords=launcher;ollama;lmstudio;startup;

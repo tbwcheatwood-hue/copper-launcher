@@ -9,8 +9,8 @@ from PySide6.QtCore import (
     QPoint,
     QRectF,
     QSize,
-    QTimer,
     Qt,
+    QTimer,
     QVariantAnimation,
     Signal,
 )
