@@ -1,0 +1,61 @@
+"""Mutable launcher state shared by the UI, engine and future IPC/tray layers."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ..config.constants import LAUNCH_GAP_SEC
+from ..config.resolvers import clear_resolved_cache
+from ..config.store import load_sequence, save_sequence
+
+
+class LauncherState:
+    """Holds the live sequence and related settings for one app instance."""
+
+    def __init__(
+        self,
+        apps: list[dict] | None = None,
+        *,
+        sequence_path: Path | None = None,
+        stop_on_failure: bool = False,
+        launch_gap_sec: float = LAUNCH_GAP_SEC,
+        autoload: bool = True,
+    ):
+        self.sequence_path = Path(sequence_path) if sequence_path is not None else None
+        self.warnings: list[str] = []
+        if apps is not None:
+            self.apps: list[dict] = list(apps)
+        elif autoload:
+            self.apps = load_sequence(self.path(), on_warning=self.warnings.append)
+        else:
+            self.apps = []
+        self.stop_on_failure = stop_on_failure
+        self.launch_gap_sec = launch_gap_sec
+
+    def path(self) -> Path:
+        from ..config.paths import sequence_path
+
+        return self.sequence_path if self.sequence_path is not None else sequence_path()
+
+    def save(self) -> str | None:
+        return save_sequence(self.apps, self.path())
+
+    def reload(self) -> None:
+        self.warnings.clear()
+        loaded = load_sequence(self.path(), on_warning=self.warnings.append)
+        self.apps[:] = loaded
+        clear_resolved_cache()
+
+    def replace(self, apps: list[dict]) -> None:
+        self.apps[:] = list(apps)
+        clear_resolved_cache()
+
+    def remove(self, index: int) -> dict | None:
+        if not (0 <= index < len(self.apps)):
+            return None
+        removed = self.apps.pop(index)
+        clear_resolved_cache(removed.get("key"))
+        return removed
+
+    def clear_cache(self) -> None:
+        clear_resolved_cache()
