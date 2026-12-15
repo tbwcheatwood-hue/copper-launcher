@@ -189,7 +189,7 @@ def _condition_port(spec: dict) -> int:
     try:
         port = int(value)
     except (TypeError, ValueError):
-        raise ValueError("condition port must be from 1 to 65535")
+        raise ValueError("condition port must be from 1 to 65535") from None
     if not 1 <= port <= 65535:
         raise ValueError("condition port must be from 1 to 65535")
     return port
@@ -1121,7 +1121,9 @@ class SequentialSequenceEngine(SequenceEngine):
                 return False
             for gate in gates:
                 callbacks.log(f"Waiting for readiness: {gate.description}")
-            on_poll = lambda: self._drain_log(callbacks, index)
+            def on_poll() -> None:
+                self._drain_log(callbacks, index)
+
             ok = wait_for_gates(
                 gates,
                 float(app.get("timeout") or 20),

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+
 from copper_launcher.cli import main as cli_main
 from copper_launcher.core.ipc import (
     IPCConnectionError,

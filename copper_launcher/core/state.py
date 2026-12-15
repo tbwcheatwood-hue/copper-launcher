@@ -32,6 +32,8 @@ class LauncherState:
             self.apps = []
         self.stop_on_failure = stop_on_failure
         self.launch_gap_sec = launch_gap_sec
+        self.minimize_to_tray = False
+        self.pinned: list[str] = ["launch", "recheck"]
         self._profile_store: ProfileStore | None = None
 
     def path(self) -> Path:

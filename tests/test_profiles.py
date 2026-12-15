@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 
 import pytest
+
+from copper_launcher.config import profiles as profiles_module
 from copper_launcher.config.profiles import (
     ProfileError,
     ProfileStore,
@@ -14,8 +16,6 @@ from copper_launcher.config.profiles import (
     import_bundle,
     migrate_payload,
 )
-
-from copper_launcher.config import profiles as profiles_module
 
 REQUIRED_PROFILES = {"Default", "Dev", "Gaming", "Homelab"}
 

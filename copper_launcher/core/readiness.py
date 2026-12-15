@@ -47,6 +47,8 @@ class ReadinessGate(ABC):
         poll_interval = max(float(poll_interval), 0.01)
         deadline = time.monotonic() + float(timeout)
         while True:
+            if token is not None and token.cancelled:
+                return False
             if on_poll is not None:
                 try:
                     on_poll()

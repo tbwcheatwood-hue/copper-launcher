@@ -6,6 +6,11 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ..config.constants import CHECKING, FAILED, LAUNCHING, PENDING, VERIFIED
+from .deck_profiles import (
+    ProfileImportExportDialog,
+    ProfileSelector,
+    TelemetryBadgeController,
+)
 from .fonts import make_mono_font
 from .theme import polish
 from .widgets import Monogram, UtilityKeycap
@@ -157,14 +162,6 @@ class AppCard(QFrame):
         self.telemetry_lbl.setText(cleaned)
         self.telemetry_lbl.setVisible(bool(cleaned))
 
-
-# Re-export profile selector and import/export UI so callers can import them
-# from the deck module directly.
-from .deck_profiles import (
-    ProfileImportExportDialog,
-    ProfileSelector,
-    TelemetryBadgeController,
-)
 
 __all__ = [
     "LIVE_ERRORED",

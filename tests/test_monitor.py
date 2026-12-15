@@ -7,6 +7,7 @@ import subprocess
 import time
 
 import pytest
+
 from copper_launcher.core.monitor import (
     TelemetryMonitor,
     process_resources,
@@ -87,52 +88,57 @@ def test_run_custom_poller_success_failure_and_timeout():
             raise subprocess.TimeoutExpired(command, kwargs.get("timeout", 1))
         return subprocess.CompletedProcess(command, 0, "42\n", "")
 
-    assert "42" in str(run_custom_poller("echo 42", timeout_sec=1.0, run=fake_run))
+    ok = run_custom_poller("echo 42", timeout_sec=1.0, run=fake_run)
+    assert ok["ok"] is True and "42" in ok["output"]
     assert "args" in captured and "kwargs" in captured
 
     failed = run_custom_poller("fail-now", timeout_sec=1.0, run=fake_run)
-    assert failed in (None, "") or "boom" in str(failed).lower() or "error" in str(failed).lower()
+    assert failed["ok"] is False
+    assert "boom" in str(failed).lower() or "error" in str(failed).lower()
 
     timed_out = run_custom_poller("slow-now", timeout_sec=0.2, run=fake_run)
-    assert timed_out in (None, "") or "timeout" in str(timed_out).lower()
+    assert timed_out["ok"] is False
+    assert "tim" in str(timed_out.get("error", "")).lower()
 
 
 def test_run_custom_poller_rejects_empty_command():
     result = run_custom_poller("", timeout_sec=1.0, run=lambda *a, **k: None)
-    assert result in (None, "")
+    assert result["ok"] is False
+    assert result["output"] == ""
 
 
 def test_telemetry_monitor_async_delivery_without_subprocess():
     samples: list = []
-    done = []
-    poller = lambda: "tick"  # noqa: E731
-    monitor = None
-    try:
-        monitor = TelemetryMonitor(
-            callback=samples.append,
-            poller=poller,
-            interval_sec=0.02,
-        )
-    except TypeError:
-        try:
-            monitor = TelemetryMonitor(
-                on_update=samples.append,
-                poller=poller,
-                interval=0.02,
-            )
-        except TypeError:
-            monitor = TelemetryMonitor(samples.append, poller, 0.02)
-    return_value = monitor.start()
+
+    def fake_runner(*args, **kwargs):
+        return subprocess.CompletedProcess(args[0] if args else "echo 42", 0, "42\n", "")
+
+    monitor = TelemetryMonitor(
+        on_sample=lambda key, sample: samples.append(sample),
+        runner=fake_runner,
+    )
+    monitor.configure(
+        [
+            {
+                "key": "alpha",
+                "telemetry": {
+                    "command": "echo 42",
+                    "interval_sec": 0.05,
+                    "timeout_sec": 1.0,
+                },
+            }
+        ]
+    )
+    monitor.start()
     start = time.monotonic()
     deadline = start + 1.5
     while time.monotonic() < deadline and not samples:
         time.sleep(0.01)
     elapsed = time.monotonic() - start
     try:
-        if hasattr(monitor, "stop"):
-            monitor.stop()
+        monitor.stop()
     finally:
-        done.append(return_value)
+        assert monitor.is_running is False
     assert samples, "TelemetryMonitor did not deliver a sample"
     assert elapsed < 1.5
-    assert "tick" in str(samples[0]) or samples[0] == "tick"
+    assert "42" in str(samples[0])

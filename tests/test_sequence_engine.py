@@ -8,6 +8,9 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+
+from copper_launcher.core.probes import Probe
+from copper_launcher.core.process import ProcessManager, terminate_process_group
 from copper_launcher.core.readiness import (
     HttpHealthGate,
     ProcessAliveGate,
@@ -17,9 +20,6 @@ from copper_launcher.core.readiness import (
     wait_for_gates,
     wait_for_readiness,
 )
-
-from copper_launcher.core.probes import Probe
-from copper_launcher.core.process import ProcessManager, terminate_process_group
 from copper_launcher.core.runner import CancellationToken
 from copper_launcher.core.sequence import (
     SequenceCallbacks,
@@ -140,7 +140,7 @@ def test_process_alive_and_stdout_regex_gates():
     assert wait_for_gates([gate], timeout=0.5) is True
 
     output = {"text": "starting\n"}
-    regex_gate = StdoutRegexGate("ready|listening", output=lambda: output["text"])
+    regex_gate = StdoutRegexGate("(?i)ready|listening", output=lambda: output["text"])
     assert wait_for_gates([regex_gate], timeout=0.05) is False
     output["text"] += "SERVER READY on 1234\n"
     assert wait_for_gates([regex_gate], timeout=0.5) is True
@@ -297,11 +297,20 @@ def test_parallel_stage_runs_concurrently(tmp_path):
 
 def test_terminate_process_group_sends_term_then_kill(monkeypatch):
     signals: list[tuple[int, int]] = []
+    alive = {"value": True}
     pid = os.getpid()
     monkeypatch.setattr(os, "getpgid", lambda _pid: pid)
-    monkeypatch.setattr(os, "killpg", lambda pgid, sig: signals.append((pgid, sig)))
-    ok = terminate_process_group(pid, grace_sec=0.02)
-    assert ok is True or ok is None
+
+    def fake_killpg(pgid, sig):
+        signals.append((pgid, sig))
+        if sig == signal.SIGKILL:
+            alive["value"] = False
+
+    monkeypatch.setattr(os, "killpg", fake_killpg)
+    ok = terminate_process_group(
+        pid, grace_sec=0.02, is_alive=lambda: alive["value"]
+    )
+    assert ok is True
     sent = [sig for _pgid, sig in signals]
     assert signal.SIGTERM in sent
     assert signal.SIGKILL in sent

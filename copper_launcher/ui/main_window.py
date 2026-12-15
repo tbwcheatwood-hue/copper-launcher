@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import time
+from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+import psutil
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QDialog,
@@ -28,12 +31,25 @@ from ..config.constants import (
 )
 from ..config.paths import asset_path
 from ..core.check_worker import SystemCheckWorker
+from ..core.monitor import format_telemetry
+from ..core.process import terminate_process_group
+from ..core.runner import TaskRunner
 from ..core.sequence_worker import LaunchWorker
 from ..core.state import LauncherState
-from .deck import AppCard
+from .deck import (
+    AppCard,
+    ProfileImportExportDialog,
+    ProfileSelector,
+    TelemetryBadgeController,
+)
 from .sequence_editor import SequenceDialog
+from .sequence_log import SequenceLogPanel
 from .theme import STYLESHEET, polish
 from .widgets import DetentToggle, GlowSwitch, Sparkle, UtilityKeycap
+
+
+class _StopNotifier(QObject):
+    finished = Signal(object)
 
 
 class CopperLauncher(QWidget):
@@ -55,6 +71,11 @@ class CopperLauncher(QWidget):
         self._closing = False
         self._busy = False
         self.cards: list[AppCard] = []
+        self._active_log_key: str | None = None
+        self._pending_restart: int | None = None
+        self._stop_notifier = _StopNotifier(self)
+        self._stop_notifier.finished.connect(self._on_stop_finished)
+        self._tasks = TaskRunner()
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 16)
@@ -102,8 +123,17 @@ class CopperLauncher(QWidget):
         self.recheck_button.clicked.connect(lambda: self.recheck(refresh=True, announce=True))
         self.sequence_button = UtilityKeycap("Sequence", "S")
         self.sequence_button.clicked.connect(self.edit_sequence)
+        self.dry_run_button = UtilityKeycap("Dry run", "D")
+        self.dry_run_button.clicked.connect(self.run_dry_run)
+        self.profile_selector = ProfileSelector()
+        self.profile_selector.profile_changed.connect(self._on_profile_selected)
+        self.profiles_button = UtilityKeycap("Profiles", "P")
+        self.profiles_button.clicked.connect(self.edit_profiles)
         tool_row.addWidget(self.recheck_button)
         tool_row.addWidget(self.sequence_button)
+        tool_row.addWidget(self.dry_run_button)
+        tool_row.addWidget(self.profile_selector)
+        tool_row.addWidget(self.profiles_button)
         tool_row.addStretch(1)
         self.telemetry_toggle = DetentToggle("Telemetry", checked=True, led="sage")
         self.halt_toggle = DetentToggle(
@@ -190,10 +220,22 @@ class CopperLauncher(QWidget):
         self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.log_view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         log_layout.addWidget(self.log_view)
+        self.log_panel = SequenceLogPanel()
+        self.log_panel.setMaximumHeight(240)
+        self.log_panel.start_requested.connect(self.start_step)
+        self.log_panel.stop_requested.connect(self.stop_step)
+        self.log_panel.restart_requested.connect(self.restart_step)
+        log_layout.addWidget(self.log_panel)
         root.addWidget(log_frame)
 
         for warning in self.state.warnings:
             self.append_log(warning)
+
+        self.telemetry_badges = TelemetryBadgeController(self)
+        self.telemetry_badges.sample_ready.connect(self._on_telemetry_sample)
+        self._configure_telemetry()
+        self._rebuild_step_logs()
+        self._refresh_profiles()
 
         self._timer = QTimer(self)
         self._timer.setInterval(TELEMETRY_INTERVAL_MS)
@@ -214,6 +256,7 @@ class CopperLauncher(QWidget):
 
     def _on_log_latch(self, engaged: bool) -> None:
         self.log_view.setVisible(engaged)
+        self.log_panel.setVisible(engaged)
 
     def _make_pill(self, text: str) -> QLabel:
         pill = QLabel(text)
@@ -226,6 +269,234 @@ class CopperLauncher(QWidget):
             return
         stamp = time.strftime("%H:%M:%S")
         self.log_view.appendPlainText(f"[{stamp}] {message}")
+        key = self._route_log_step(message)
+        if key and (
+            self._busy
+            or message.startswith("[dry-run]")
+            or message.startswith("--- ")
+        ):
+            self.log_panel.append_log(key, f"[{stamp}] {message}")
+
+    def _route_log_step(self, message: str) -> str | None:
+        stripped = message.strip()
+        if stripped.startswith("--- ") and stripped.endswith(" ---"):
+            name = stripped[4:-4]
+            for app in self.state.apps:
+                if app.get("name") == name:
+                    self._active_log_key = app.get("key")
+                    break
+        elif stripped.startswith("[dry-run] "):
+            rest = stripped[len("[dry-run] ") :]
+            if rest.startswith(" "):
+                return self._active_log_key
+            candidate = rest.split(":", 1)[0].strip()
+            for app in self.state.apps:
+                if app.get("name") == candidate:
+                    self._active_log_key = app.get("key")
+                    break
+        return self._active_log_key
+
+    def _refresh_profiles(self) -> None:
+        try:
+            names = self.state.list_profiles()
+            active = self.state.active_profile()
+        except Exception as exc:  # noqa: BLE001 - profile store failures stay visible
+            names = []
+            active = ""
+            self.append_log(f"Profiles unavailable: {exc}")
+        self.profile_selector.set_profiles(names, active)
+
+    def _on_profile_selected(self, name: str) -> None:
+        if self._closing:
+            return
+        if self._busy:
+            self.append_log("Wait for the launch to finish before switching profiles.")
+            self._refresh_profiles()
+            return
+        try:
+            self.state.switch_profile(name)
+        except Exception as exc:  # noqa: BLE001
+            self.append_log(f"Profile switch failed: {exc}")
+            self._refresh_profiles()
+            return
+        self.apply_profile(name)
+
+    def apply_profile(self, name: str | None = None) -> None:
+        if self._closing:
+            return
+        active = name or self.state.active_profile()
+        self._refresh_profiles()
+        if active:
+            self.profile_selector.set_current(active)
+        self.rebuild_pipeline()
+        self.append_log(f"Active profile: {active}.")
+        self.recheck(refresh=True, announce=True)
+
+    def edit_profiles(self) -> None:
+        if self._busy:
+            self.append_log("Finish the launch before importing or exporting profiles.")
+            return
+        try:
+            store = self.state.profile_store()
+        except Exception as exc:  # noqa: BLE001
+            self.append_log(f"Profiles unavailable: {exc}")
+            return
+        dialog = ProfileImportExportDialog(store, self)
+        dialog.exported.connect(lambda path: self.append_log(f"Exported profiles to {path}."))
+        dialog.profiles_imported.connect(self._on_profiles_imported)
+        dialog.exec()
+
+    def _on_profiles_imported(self, names: list) -> None:
+        self.append_log("Imported profiles: " + ", ".join(str(name) for name in names) + ".")
+        self._refresh_profiles()
+        try:
+            active = self.state.active_profile()
+            self.state.switch_profile(active)
+        except Exception as exc:  # noqa: BLE001
+            self.append_log(f"Profile refresh failed: {exc}")
+            return
+        if not self._busy:
+            self.apply_profile(active)
+
+    def _configure_telemetry(self) -> None:
+        try:
+            self.telemetry_badges.configure(self.state.apps)
+            self.telemetry_badges.start()
+        except Exception as exc:  # noqa: BLE001 - telemetry must not stop the deck
+            self.append_log(f"Telemetry monitor error: {exc}")
+
+    def _on_telemetry_sample(self, key: str, sample: dict) -> None:
+        if self._closing or not isinstance(sample, dict):
+            return
+        text = sample.get("text") or format_telemetry(sample)
+        for card in self.cards:
+            if card.app.get("key") == key:
+                card.set_telemetry(text or None)
+                card.telemetry_lbl.setToolTip(str(sample.get("error") or text or ""))
+                break
+
+    def _rebuild_step_logs(self) -> None:
+        self.log_panel.clear()
+        for app in self.state.apps:
+            self.log_panel.add_step(app["key"], app["name"])
+
+    def _index_for_key(self, key: str) -> int | None:
+        for index, app in enumerate(self.state.apps):
+            if app.get("key") == key:
+                return index
+        return None
+
+    def start_step(self, key: str) -> None:
+        index = self._index_for_key(key)
+        if index is None:
+            self.append_log(f"Step '{key}' is not in the sequence.")
+            return
+        self.launch_one(index)
+
+    def stop_step(self, key: str) -> None:
+        index = self._index_for_key(key)
+        if index is None:
+            self.append_log(f"Step '{key}' is not in the sequence.")
+            return
+        if self._launch is not None and self._launch.isRunning() and index in self._launch.indices:
+            self._launch.cancel()
+            self.append_log(f"Stopping {self.state.apps[index]['name']}.")
+        self._submit_stop([key], restart=False)
+
+    def restart_step(self, key: str) -> None:
+        index = self._index_for_key(key)
+        if index is None:
+            self.append_log(f"Step '{key}' is not in the sequence.")
+            return
+        if self._launch is not None and self._launch.isRunning() and index in self._launch.indices:
+            self._launch.cancel()
+        self.append_log(f"Restarting {self.state.apps[index]['name']}.")
+        self._submit_stop([key], restart=True)
+
+    def stop_sequence(self) -> None:
+        if self._closing:
+            return
+        if self._launch is not None and self._launch.isRunning():
+            self._launch.cancel()
+            self.append_log("Stopping the launch sequence.")
+        keys = [app.get("key", "") for app in self.state.apps if app.get("key")]
+        if keys:
+            self._submit_stop(keys, restart=False)
+
+    def _submit_stop(self, keys: list[str], *, restart: bool) -> None:
+        keys = [key for key in keys if key]
+        if not keys:
+            return
+        for key in keys:
+            pane = self.log_panel.pane(key)
+            if pane is not None:
+                pane.set_status("stopped")
+        self._tasks.submit(
+            self._stop_worker,
+            keys,
+            restart,
+            on_done=self._stop_notifier.finished.emit,
+            name="copper-stop",
+        )
+
+    def _matching_pids(self, app: dict) -> list[int]:
+        basenames = {str(name) for name in (app.get("basenames") or []) if name}
+        contains = [str(token) for token in (app.get("cmd_contains") or []) if token]
+        excludes = [str(token) for token in (app.get("cmd_excludes") or []) if token]
+        own_pid = os.getpid()
+        pids: list[int] = []
+        for proc in psutil.process_iter(["pid", "name", "exe", "cmdline"]):
+            try:
+                info = proc.info
+                pid = int(info.get("pid") or proc.pid)
+                if pid == own_pid:
+                    continue
+                name = info.get("name") or ""
+                exe = info.get("exe") or ""
+                cmdline = info.get("cmdline") or []
+            except (psutil.Error, OSError, TypeError, ValueError):
+                continue
+            blob = " ".join([name, exe, *[part for part in cmdline if part]])
+            if "copper_launcher" in blob:
+                continue
+            if any(token in blob for token in excludes):
+                continue
+            base = Path(exe or name).name
+            if base in basenames or name in basenames or any(token in blob for token in contains):
+                pids.append(pid)
+        return pids
+
+    def _stop_worker(self, keys: list[str], restart: bool) -> dict:
+        messages: list[str] = []
+        for key in keys:
+            index = self._index_for_key(key)
+            if index is None:
+                continue
+            app = self.state.apps[index]
+            pids = self._matching_pids(app)
+            if not pids:
+                messages.append(f"No running process found for {app['name']}.")
+                continue
+            for pid in pids:
+                terminate_process_group(pid, grace_sec=3.0)
+                messages.append(f"Stopped {app['name']} (pid {pid}).")
+        return {"keys": keys, "restart": restart, "messages": messages}
+
+    def _on_stop_finished(self, result: object) -> None:
+        if self._closing or not isinstance(result, dict):
+            return
+        for message in result.get("messages") or []:
+            self.append_log(str(message))
+        keys = list(result.get("keys") or [])
+        if not result.get("restart"):
+            return
+        index = self._index_for_key(keys[0]) if keys else None
+        if index is None:
+            return
+        if self._busy:
+            self._pending_restart = index
+            return
+        self.launch_one(index)
 
     def set_badge(self, text: str, state: str) -> None:
         if self._closing:
@@ -362,6 +633,8 @@ class CopperLauncher(QWidget):
     def rebuild_pipeline(self) -> None:
         self._rebuild_port_pills()
         self._rebuild_cards()
+        self._rebuild_step_logs()
+        self._configure_telemetry()
         self.progress.setRange(0, max(len(self.state.apps), 1))
         self.progress.setValue(0)
         self._refresh_badge()
@@ -396,33 +669,69 @@ class CopperLauncher(QWidget):
             card = AppCard(index, app)
             card.launch_clicked.connect(self.launch_one)
             card.remove_clicked.connect(self.remove_app)
+            if hasattr(self, "telemetry_badges"):
+                sample = self.telemetry_badges.last_sample(app["key"])
+                if sample:
+                    card.set_telemetry(sample.get("text") or format_telemetry(sample))
             self.cards.append(card)
             self._host_layout.addWidget(card)
         self._host_layout.addStretch(1)
         if not self._busy:
             self._set_controls_enabled(True)
 
-    def _start_launch(self, indices: list[int], label: str) -> None:
+    def run_dry_run(self, indices: list[int] | None = None) -> None:
+        apps = self.state.apps
+        selected = list(range(len(apps))) if indices is None else list(indices)
+        if not selected:
+            self.append_log("The launch sequence is empty. Use Sequence to add a program.")
+            return
+        self._start_launch(selected, "Dry run", dry_run=True)
+
+    def launch_indices(self, indices: list[int]) -> None:
+        if self._busy:
+            self.append_log("A launch is already in progress.")
+            return
+        selected = [int(index) for index in indices if 0 <= int(index) < len(self.state.apps)]
+        if not selected:
+            self.append_log("No matching sequence steps to run.")
+            return
+        if len(selected) == 1:
+            self.launch_one(selected[0])
+            return
+        label = f"Launch {len(selected)} steps"
+        self._start_launch(selected, label)
+
+    def _start_launch(self, indices: list[int], label: str, *, dry_run: bool = False) -> None:
         if self._closing or self._busy:
             self.append_log("A launch is already in progress.")
             return
         self._busy = True
+        self._active_log_key = None
         self._set_controls_enabled(False)
         self.progress.setRange(0, len(indices))
         self.progress.setValue(0)
         self.step_label.setText(label)
-        self.set_badge("Launching", "busy")
+        self.set_badge("Dry run" if dry_run else "Launching", "busy")
         self.append_log(f"Starting {label}.")
+        for index in indices:
+            if 0 <= index < len(self.state.apps):
+                key = self.state.apps[index].get("key", "")
+                pane = self.log_panel.pane(key)
+                if pane is not None:
+                    pane.clear()
+                    pane.set_status("running" if dry_run else "starting")
         worker = LaunchWorker(
             indices,
             apps=self.state.apps,
             stop_on_failure=self.state.stop_on_failure,
             launch_gap_sec=self.state.launch_gap_sec,
+            dry_run=dry_run,
             parent=self,
         )
         worker.log_line.connect(self.append_log)
         worker.status.connect(self._on_launch_status)
         worker.progress.connect(self._on_progress)
+        worker.notified.connect(lambda message: self.append_log(f"Notification: {message}"))
         worker.finished.connect(self._on_launch_thread_done)
         worker.start()
         self._launch = worker
@@ -440,6 +749,17 @@ class CopperLauncher(QWidget):
         if self._closing or index < 0 or index >= len(self.cards):
             return
         self.cards[index].set_status(status)
+        if index < len(self.state.apps):
+            key = self.state.apps[index].get("key", "")
+            self._active_log_key = key
+            pane = self.log_panel.pane(key)
+            if pane is not None:
+                if status == FAILED:
+                    pane.set_status("errored")
+                elif status in {CHECKING, LAUNCHING, VERIFIED, "Dry run"}:
+                    pane.set_status("running")
+                else:
+                    pane.set_status("stopped")
         self.scroll.ensureWidgetVisible(self.cards[index])
         if status in {CHECKING, LAUNCHING} and index < len(self.state.apps):
             self.step_label.setText(f"{self.state.apps[index]['name']} · {status}")
@@ -447,33 +767,58 @@ class CopperLauncher(QWidget):
     def _on_launch_thread_done(self) -> None:
         if self._closing:
             return
+        dry_run = bool(self._launch and getattr(self._launch, "dry_run", False))
         self._busy = False
+        self._active_log_key = None
         self._set_controls_enabled(True)
-        failed = [card.app["name"] for card in self.cards if card.status_text == FAILED]
-        if failed:
-            self.set_badge("Needs attention", "warn")
-            self.append_log("Finished with failures: " + ", ".join(failed) + ".")
-        else:
-            targeted = self._launch.indices if self._launch else []
-            all_targeted_ok = all(
-                self.cards[i].status_text == VERIFIED
-                for i in targeted
-                if 0 <= i < len(self.cards)
-            )
-            if all_targeted_ok and all(card.status_text == VERIFIED for card in self.cards):
-                self.set_badge("All running", "ok")
-            elif all_targeted_ok:
-                self.set_badge("Ready", "ok")
+        for card in self.cards:
+            key = card.app.get("key", "")
+            pane = self.log_panel.pane(key)
+            if pane is None:
+                continue
+            if card.status_text == FAILED:
+                pane.set_status("errored")
+            elif card.status_text in {VERIFIED, "Dry run"}:
+                pane.set_status("running")
             else:
+                pane.set_status("stopped")
+        if dry_run:
+            self.set_badge("Dry run", "ok")
+            self.append_log("Dry run finished.")
+            self.step_label.setText("Dry run complete")
+        else:
+            failed = [card.app["name"] for card in self.cards if card.status_text == FAILED]
+            if failed:
                 self.set_badge("Needs attention", "warn")
-            self.append_log("Launch finished.")
-        verified = sum(card.status_text == VERIFIED for card in self.cards)
-        self.step_label.setText(f"{verified} / {len(self.cards)} verified")
+                self.append_log("Finished with failures: " + ", ".join(failed) + ".")
+            else:
+                targeted = self._launch.indices if self._launch else []
+                all_targeted_ok = all(
+                    self.cards[i].status_text == VERIFIED
+                    for i in targeted
+                    if 0 <= i < len(self.cards)
+                )
+                if all_targeted_ok and all(card.status_text == VERIFIED for card in self.cards):
+                    self.set_badge("All running", "ok")
+                elif all_targeted_ok:
+                    self.set_badge("Ready", "ok")
+                else:
+                    self.set_badge("Needs attention", "warn")
+                self.append_log("Launch finished.")
+            verified = sum(card.status_text == VERIFIED for card in self.cards)
+            self.step_label.setText(f"{verified} / {len(self.cards)} verified")
+        pending = self._pending_restart
+        self._pending_restart = None
+        if pending is not None:
+            QTimer.singleShot(0, lambda index=pending: self.launch_one(index))
 
     def _set_controls_enabled(self, enabled: bool) -> None:
         self.launch_button.setEnabled(enabled)
         self.recheck_button.setEnabled(enabled)
         self.sequence_button.setEnabled(enabled)
+        self.dry_run_button.setEnabled(enabled)
+        self.profile_selector.setEnabled(enabled)
+        self.profiles_button.setEnabled(enabled)
         self.telemetry_toggle.setEnabled(enabled)
         self.halt_toggle.setEnabled(enabled)
         self.log_latch.setEnabled(enabled)
@@ -482,10 +827,23 @@ class CopperLauncher(QWidget):
             card.remove_button.setEnabled(enabled)
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        tray = getattr(self, "tray", None)
+        if not self._closing and tray is not None and hasattr(tray, "maybe_minimize_to_tray"):
+            if tray.maybe_minimize_to_tray(event):
+                return
         self._closing = True
         self._timer.stop()
         for worker in (self._check, self._launch):
             if worker and worker.isRunning():
                 worker.cancel()
                 worker.wait(4000)
-        event.accept()
+        if hasattr(self, "telemetry_badges"):
+            self.telemetry_badges.stop()
+        server = getattr(self, "ipc_server", None)
+        if server is not None:
+            try:
+                server.stop()
+            except Exception:  # noqa: BLE001 - shutdown must finish
+                pass
+        if event is not None:
+            event.accept()

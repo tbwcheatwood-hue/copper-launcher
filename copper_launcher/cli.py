@@ -83,6 +83,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="run the active sequence, a step, or a profile")
     run.add_argument("targets", nargs="*", help="step key, step index, or profile name")
     run.add_argument("--profile", default=None, help="switch to a profile before running")
+    run.add_argument("--dry-run", action="store_true", help="validate and preview without launching")
 
     stop = sub.add_parser("stop", help="stop a running step or the whole sequence")
     stop.add_argument("id", help="step key, step index, or 'all'")
@@ -163,6 +164,8 @@ def _dispatch_client(command: str, args: argparse.Namespace, socket_override: st
             params["profile"] = args.profile
         if targets:
             params["sequence"] = targets
+        if getattr(args, "dry_run", False):
+            params["dry_run"] = True
     elif command == "stop":
         params["id"] = args.id
     elif command == "status":

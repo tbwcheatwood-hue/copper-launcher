@@ -335,6 +335,7 @@ class LauncherIPCController:
 
     def cmd_run(self, params: dict) -> dict:
         profile = params.get("profile")
+        dry_run = bool(params.get("dry_run"))
         targets = params.get("sequence") or params.get("targets") or params.get("steps")
         if isinstance(targets, (str, int)):
             targets = [targets]
@@ -365,6 +366,20 @@ class LauncherIPCController:
                 indices = self._resolve_indices(run_targets)
                 if not indices:
                     raise ValueError("No matching sequence steps to run.")
+            if dry_run:
+                runner = getattr(window, "run_dry_run", None)
+                if not callable(runner):
+                    raise RuntimeError("Dry-run mode is not available in this window.")
+                runner(indices if run_targets else None)
+                selected = indices if run_targets else list(range(len(apps)))
+                return {
+                    "dry_run": True,
+                    "steps": [
+                        apps[i].get("key", str(i)) for i in selected if 0 <= i < len(apps)
+                    ],
+                    "profile": _profile_name(self.state),
+                }
+            if run_targets:
                 if len(indices) == len(apps):
                     starter = getattr(window, "start_sequence", None)
                     if callable(starter):
