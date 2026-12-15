@@ -75,9 +75,12 @@ def _profile_names(state: Any) -> list[str]:
             LOGGER.debug("Profile listing failed", exc_info=True)
             return []
     store = getattr(state, "profile_store", None)
-    if store is not None and hasattr(store, "list_profiles"):
+    if callable(store):
+        store = store()
+    getter = getattr(store, "list_profiles", None)
+    if callable(getter):
         try:
-            return [str(name) for name in store.list_profiles()]
+            return [str(name) for name in getter()]
         except Exception:
             LOGGER.debug("Profile store listing failed", exc_info=True)
     return []
@@ -302,7 +305,16 @@ class TrayController:
                 LOGGER.warning("Profile switch to %s failed: %s", name, exc)
                 self.notify("Copper Launcher", f"Profile '{name}' could not be selected.")
                 return
-        self._call_window(("apply_profile", "rebuild_pipeline"), name)
+        window = self.window
+        if window is not None:
+            apply_profile = getattr(window, "apply_profile", None)
+            if callable(apply_profile):
+                try:
+                    apply_profile(name)
+                except Exception:  # noqa: BLE001 - report to user via tray
+                    LOGGER.debug("Could not refresh window after profile switch", exc_info=True)
+            else:
+                self._call_window(("rebuild_pipeline",))
         self.update_menu()
 
     def run_pinned(self, item: str) -> None:
@@ -340,7 +352,7 @@ class TrayController:
             return
         window = self.window
         if window is not None:
-            close = getattr(window, "close", None)
+            close = getattr(window, "request_quit", None) or getattr(window, "close", None)
             if callable(close):
                 try:
                     close()

@@ -36,8 +36,8 @@ from ..core.process import terminate_process_group
 from ..core.runner import TaskRunner
 from ..core.sequence_worker import LaunchWorker
 from ..core.state import LauncherState
-from .deck import (
-    AppCard,
+from .deck import AppCard
+from .deck_profiles import (
     ProfileImportExportDialog,
     ProfileSelector,
     TelemetryBadgeController,
@@ -69,6 +69,7 @@ class CopperLauncher(QWidget):
         self._check: SystemCheckWorker | None = None
         self._launch: LaunchWorker | None = None
         self._closing = False
+        self._force_close = False
         self._busy = False
         self.cards: list[AppCard] = []
         self._active_log_key: str | None = None
@@ -424,18 +425,43 @@ class CopperLauncher(QWidget):
             self._submit_stop(keys, restart=False)
 
     def _submit_stop(self, keys: list[str], *, restart: bool) -> None:
-        keys = [key for key in keys if key]
-        if not keys:
-            return
+        entries: list[tuple[str, str, dict]] = []
         for key in keys:
+            if not key:
+                continue
+            index = self._index_for_key(key)
+            if index is None:
+                continue
+            app = self.state.apps[index]
+            entries.append(
+                (
+                    key,
+                    str(app.get("name") or key),
+                    {
+                        "basenames": list(app.get("basenames") or []),
+                        "cmd_contains": list(app.get("cmd_contains") or []),
+                        "cmd_excludes": list(app.get("cmd_excludes") or []),
+                    },
+                )
+            )
             pane = self.log_panel.pane(key)
             if pane is not None:
                 pane.set_status("stopped")
+        if not entries:
+            return
+        stopped_keys = [key for key, _name, _spec in entries]
         self._tasks.submit(
             self._stop_worker,
-            keys,
+            entries,
             restart,
             on_done=self._stop_notifier.finished.emit,
+            on_error=lambda exc: self._stop_notifier.finished.emit(
+                {
+                    "keys": stopped_keys,
+                    "restart": False,
+                    "messages": [f"Stop failed: {exc}"],
+                }
+            ),
             name="copper-stop",
         )
 
@@ -466,20 +492,29 @@ class CopperLauncher(QWidget):
                 pids.append(pid)
         return pids
 
-    def _stop_worker(self, keys: list[str], restart: bool) -> dict:
+    def _stop_worker(self, entries: list[tuple[str, str, dict]], restart: bool) -> dict:
         messages: list[str] = []
-        for key in keys:
-            index = self._index_for_key(key)
-            if index is None:
+        keys: list[str] = []
+        for key, name, spec in entries:
+            keys.append(key)
+            try:
+                pids = self._matching_pids(spec)
+            except Exception as exc:  # noqa: BLE001 - report to the user in the log
+                messages.append(f"Could not inspect {name}: {exc}")
                 continue
-            app = self.state.apps[index]
-            pids = self._matching_pids(app)
             if not pids:
-                messages.append(f"No running process found for {app['name']}.")
+                messages.append(f"No running process found for {name}.")
                 continue
             for pid in pids:
-                terminate_process_group(pid, grace_sec=3.0)
-                messages.append(f"Stopped {app['name']} (pid {pid}).")
+                try:
+                    stopped = terminate_process_group(pid, grace_sec=3.0)
+                except Exception as exc:  # noqa: BLE001 - report to the user in the log
+                    messages.append(f"Could not stop {name} (pid {pid}): {exc}")
+                    continue
+                if stopped:
+                    messages.append(f"Stopped {name} (pid {pid}).")
+                else:
+                    messages.append(f"{name} (pid {pid}) did not stop.")
         return {"keys": keys, "restart": restart, "messages": messages}
 
     def _on_stop_finished(self, result: object) -> None:
@@ -826,9 +861,19 @@ class CopperLauncher(QWidget):
             card.launch_button.setEnabled(enabled)
             card.remove_button.setEnabled(enabled)
 
+    def request_quit(self) -> None:
+        """Close for real, even when minimize-to-tray is enabled."""
+        self._force_close = True
+        self.close()
+
     def closeEvent(self, event) -> None:  # noqa: N802
         tray = getattr(self, "tray", None)
-        if not self._closing and tray is not None and hasattr(tray, "maybe_minimize_to_tray"):
+        if (
+            not self._force_close
+            and not self._closing
+            and tray is not None
+            and hasattr(tray, "maybe_minimize_to_tray")
+        ):
             if tray.maybe_minimize_to_tray(event):
                 return
         self._closing = True

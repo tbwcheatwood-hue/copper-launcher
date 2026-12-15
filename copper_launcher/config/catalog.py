@@ -174,9 +174,6 @@ def clone_builtin(key: str) -> dict | None:
     return None
 
 
-# Backwards-compatible private alias.
-_clone_builtin = clone_builtin
-
 
 def make_custom_app(
     *,

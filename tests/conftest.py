@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from copper_launcher.config.resolvers import clear_resolved_cache
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -36,12 +38,7 @@ def isolated_user_env(tmp_path, monkeypatch):
         "state_dir": state,
         "runtime_dir": runtime,
     }
-    try:
-        from copper_launcher.config.resolvers import clear_resolved_cache
-
-        clear_resolved_cache()
-    except Exception:  # pragma: no cover - optional during partial checkouts
-        pass
+    clear_resolved_cache()
 
 
 @pytest.fixture

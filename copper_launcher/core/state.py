@@ -84,10 +84,6 @@ class LauncherState:
             self._profile_store = store
         return self._profile_store
 
-    # Alias matching the profile API naming used by callers.
-    def profiles_store(self) -> ProfileStore:
-        return self.profile_store()
-
     def list_profiles(self) -> list[str]:
         return self.profile_store().list_profiles()
 

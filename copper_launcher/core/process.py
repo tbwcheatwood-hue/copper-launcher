@@ -12,7 +12,6 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from ..config.catalog import default_sequence
 from ..config.paths import log_dir
 from ..config.resolvers import resolved_command
 from .probes import (
@@ -425,6 +424,3 @@ class ProcessManager:
 
     def normalize_argv(self, argv: list[str]) -> list[str]:
         return normalize_argv(argv)
-
-    def apps_or_default(self, apps: list[dict] | None) -> list[dict]:
-        return apps if apps is not None else default_sequence()

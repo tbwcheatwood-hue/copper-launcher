@@ -25,6 +25,7 @@ from ..config.constants import (
     LAUNCHING,
     OLLAMA_SERVICE,
     VERIFIED,
+    VERIFY_TIMEOUT_SEC,
 )
 from . import probes
 from .process import LogTail, ProcessManager
@@ -420,7 +421,6 @@ class SequentialSequenceEngine(SequenceEngine):
         self.process_manager = process_manager or ProcessManager()
         self.stop_on_failure = stop_on_failure
         self.launch_gap_sec = launch_gap_sec
-        self._tail: LogTail | None = None
         self._runtimes: dict[int, _StepRuntime] = {}
         self._runtime_lock = threading.Lock()
 
@@ -481,7 +481,6 @@ class SequentialSequenceEngine(SequenceEngine):
             return self._run_dry(selected, callbacks)
         with self._runtime_lock:
             self._runtimes = {}
-        self._tail = None
         result = SequenceResult(success=True)
         try:
             validate_sequence_specs(self.apps, selected)
@@ -1075,8 +1074,6 @@ class SequentialSequenceEngine(SequenceEngine):
         runtime.log_path = log_path
         runtime.tail = LogTail(log_path)
         runtime.buffer = ""
-        with self._runtime_lock:
-            self._tail = runtime.tail
         callbacks.log(f"Launching {' '.join(self.process_manager.normalize_argv(argv))}")
         callbacks.log(f"Logging to {log_path}")
         try:
@@ -1094,7 +1091,7 @@ class SequentialSequenceEngine(SequenceEngine):
             return True, VERIFIED
         self._drain_log(callbacks, index)
         callbacks.status(index, FAILED)
-        callbacks.log(f"{name} was not verified within {app['timeout']}s.")
+        callbacks.log(f"{name} was not verified within {self._timeout(app)}s.")
         return False, FAILED
 
     def _wait_ready(
@@ -1126,7 +1123,7 @@ class SequentialSequenceEngine(SequenceEngine):
 
             ok = wait_for_gates(
                 gates,
-                float(app.get("timeout") or 20),
+                self._timeout(app),
                 token=token,
                 on_poll=on_poll,
             )
@@ -1144,6 +1141,13 @@ class SequentialSequenceEngine(SequenceEngine):
             return False
         return self._wait_until_verified(app, index, callbacks, token)
 
+    @staticmethod
+    def _timeout(app: dict) -> float:
+        value = app.get("timeout")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            return float(VERIFY_TIMEOUT_SEC)
+        return float(value)
+
     def _wait_until_verified(
         self,
         app: dict,
@@ -1151,7 +1155,7 @@ class SequentialSequenceEngine(SequenceEngine):
         callbacks: _SafeCallbacks,
         token: CancellationToken,
     ) -> bool:
-        deadline = time.monotonic() + app["timeout"]
+        deadline = time.monotonic() + self._timeout(app)
         while time.monotonic() < deadline:
             if token.cancelled:
                 return False
@@ -1165,20 +1169,15 @@ class SequentialSequenceEngine(SequenceEngine):
                 return False
         return False
 
-    def _drain_log(self, callbacks: _SafeCallbacks, index: int | None = None) -> None:
-        if index is not None:
-            with self._runtime_lock:
-                runtime = self._runtimes.get(index)
-        else:
-            runtime = None
-        tail = runtime.tail if runtime is not None else self._tail
-        if tail is None:
+    def _drain_log(self, callbacks: _SafeCallbacks, index: int) -> None:
+        with self._runtime_lock:
+            runtime = self._runtimes.get(index)
+        if runtime is None or runtime.tail is None:
             return
-        text = tail.read_new()
+        text = runtime.tail.read_new()
         if not text:
             return
-        if runtime is not None:
-            runtime.buffer += text
+        runtime.buffer += text
         for line in text.splitlines():
             cleaned = line.rstrip()
             if cleaned:

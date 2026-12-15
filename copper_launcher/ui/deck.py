@@ -6,11 +6,6 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ..config.constants import CHECKING, FAILED, LAUNCHING, PENDING, VERIFIED
-from .deck_profiles import (
-    ProfileImportExportDialog,
-    ProfileSelector,
-    TelemetryBadgeController,
-)
 from .fonts import make_mono_font
 from .theme import polish
 from .widgets import Monogram, UtilityKeycap
@@ -170,8 +165,5 @@ __all__ = [
     "LIVE_STATES",
     "LIVE_STOPPED",
     "AppCard",
-    "ProfileImportExportDialog",
-    "ProfileSelector",
-    "TelemetryBadgeController",
     "normalize_live_state",
 ]

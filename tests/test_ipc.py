@@ -20,41 +20,20 @@ from copper_launcher.core.ipc import (
 
 
 def _start(server: IPCServer) -> IPCServer:
-    if hasattr(server, "start"):
-        server.start()
-    elif hasattr(server, "serve_forever"):
-        import threading
-
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-    else:  # pragma: no cover - alternative construction
-        raise AssertionError("IPCServer has no start/serve_forever method")
+    server.start()
     return server
 
 
-def _stop(server: IPCServer) -> None:
-    for name in ("stop", "shutdown", "close"):
-        method = getattr(server, name, None)
-        if callable(method):
-            try:
-                method()
-            except Exception:
-                pass
-
-
 def _payload(response):
-    if isinstance(response, dict) and "ok" in response:
-        assert response["ok"] is True, response
-        return response.get("result", response)
-    return response
+    assert response["ok"] is True, response
+    return response["result"]
 
 
 def _handlers(calls: list):
     def record(name):
-        def handler(params=None, **kwargs):
-            payload = params if params is not None else kwargs
-            calls.append((name, payload))
-            return {"command": name, "params": payload}
+        def handler(params):
+            calls.append((name, params))
+            return {"command": name, "params": params}
 
         return handler
 
@@ -91,7 +70,7 @@ def test_ipc_roundtrip_commands_and_permissions(tmp_path):
         assert _payload(send_request("show", socket_path=sock, timeout=2.0))["command"] == "show"
         assert _payload(send_request("quit", socket_path=sock, timeout=2.0))["command"] == "quit"
     finally:
-        _stop(server)
+        server.stop()
 
     names = [name for name, _params in calls]
     assert names == ["status", "run", "stop", "profile", "show", "quit"]
@@ -101,17 +80,13 @@ def test_ipc_roundtrip_commands_and_permissions(tmp_path):
 
 def test_unknown_command_returns_error(tmp_path):
     sock = tmp_path / "unknown.sock"
-    server = _start(IPCServer(path=sock, handlers={"status": lambda params=None: {"ok": 1}}))
+    server = _start(IPCServer(path=sock, handlers={"status": lambda params: {"ok": 1}}))
     try:
-        try:
-            response = send_request("does-not-exist", socket_path=sock, timeout=2.0)
-        except Exception as exc:  # server may return an error envelope or raise
-            assert "unknown" in str(exc).lower() or "command" in str(exc).lower()
-        else:
-            assert isinstance(response, dict)
-            assert response.get("ok") is False or "error" in response
+        response = send_request("does-not-exist", socket_path=sock, timeout=2.0)
+        assert response["ok"] is False
+        assert "unknown" in response["error"].lower()
     finally:
-        _stop(server)
+        server.stop()
 
 
 def test_stale_socket_is_replaced(tmp_path):
@@ -127,7 +102,7 @@ def test_stale_socket_is_replaced(tmp_path):
         payload = _payload(send_request("status", socket_path=sock_path, timeout=2.0))
         assert payload["command"] == "status"
     finally:
-        _stop(server)
+        server.stop()
 
 
 def test_client_without_server_raises_connection_error(tmp_path):
@@ -186,7 +161,7 @@ def test_cli_talks_to_running_server(tmp_path, capsys):
         assert cli_main(["--socket", str(sock), "quit"]) == 0
         assert calls[-1][0] == "quit"
     finally:
-        _stop(server)
+        server.stop()
 
 
 def test_cli_reports_connection_failure(tmp_path, capsys):

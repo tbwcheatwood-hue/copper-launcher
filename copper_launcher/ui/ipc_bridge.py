@@ -101,9 +101,12 @@ def _profile_names(state: Any) -> list[str]:
         except Exception:
             LOGGER.debug("list_profiles() failed", exc_info=True)
     store = getattr(state, "profile_store", None)
-    if store is not None and hasattr(store, "list_profiles"):
+    if callable(store):
+        store = store()
+    getter = getattr(store, "list_profiles", None)
+    if callable(getter):
         try:
-            return [str(name) for name in store.list_profiles()]
+            return [str(name) for name in getter()]
         except Exception:
             LOGGER.debug("profile store list failed", exc_info=True)
     return []
@@ -485,11 +488,13 @@ class LauncherIPCController:
 
     def _quit(self) -> None:
         window = self.window
-        if window is not None and hasattr(window, "close"):
-            try:
-                window.close()
-            except RuntimeError:
-                LOGGER.debug("Window already deleted during quit", exc_info=True)
+        if window is not None:
+            close = getattr(window, "request_quit", None) or getattr(window, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except RuntimeError:
+                    LOGGER.debug("Window already deleted during quit", exc_info=True)
         app = QApplication.instance()
         if app is not None and QTimer is not None:
             QTimer.singleShot(80, app.quit)

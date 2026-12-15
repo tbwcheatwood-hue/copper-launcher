@@ -2,8 +2,6 @@
 
 from .catalog import (
     DEFAULT_APPS,
-    _app,
-    _clone_builtin,
     clone_builtin,
     default_sequence,
     make_custom_app,
@@ -82,8 +80,6 @@ __all__ = [
     "TELEMETRY_INTERVAL_MS",
     "VERIFIED",
     "VERIFY_TIMEOUT_SEC",
-    "_app",
-    "_clone_builtin",
     "asset_path",
     "atomic_write_json",
     "atomic_write_text",

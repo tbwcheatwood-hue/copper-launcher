@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from .catalog import clone_builtin, default_sequence, make_custom_app
+from .catalog import clone_builtin, make_custom_app
 from .constants import (
     LAUNCH_GAP_SEC,
     TELEMETRY_INTERVAL_MS,
@@ -635,6 +635,3 @@ def serialize_sequence(items: list[dict]) -> list[dict]:
         payload.append(entry)
     return payload
 
-
-def defaults_sequence() -> list[dict]:
-    return default_sequence()

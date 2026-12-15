@@ -5,10 +5,6 @@ set -euo pipefail
 PREFIX="${HOME}/.local"
 XDG_DATA="${XDG_DATA_HOME:-${HOME}/.local/share}"
 XDG_CONFIG="${XDG_CONFIG_HOME:-${HOME}/.config}"
-BIN_DIR="${PREFIX}/bin"
-APPS_DIR="${XDG_DATA}/applications"
-ICONS_DIR="${XDG_DATA}/icons/hicolor"
-AUTOSTART_DIR="${XDG_CONFIG}/autostart"
 DATA_DIR="${XDG_DATA}/copper-launcher"
 PURGE=0
 QUIET=0

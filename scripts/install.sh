@@ -11,9 +11,7 @@ XDG_CONFIG="${XDG_CONFIG_HOME:-${HOME}/.config}"
 APPS_DIR="${XDG_DATA}/applications"
 ICONS_DIR="${XDG_DATA}/icons/hicolor"
 AUTOSTART_DIR="${XDG_CONFIG}/autostart"
-DATA_DIR="${XDG_DATA}/copper-launcher"
-VENV_DIR="${DATA_DIR}/venv"
-BIN_DIR="${PREFIX}/bin"
+VENV_DIR=""
 PYTHON="${PYTHON:-python3}"
 SKIP_INSTALL=0
 INSTALL_AUTOSTART=0
@@ -69,7 +67,7 @@ fi
 
 BIN_DIR="${PREFIX}/bin"
 DATA_DIR="${XDG_DATA}/copper-launcher"
-if [ "$VENV_DIR" = "${XDG_DATA}/copper-launcher/venv" ]; then
+if [ -z "$VENV_DIR" ]; then
     VENV_DIR="${DATA_DIR}/venv"
 fi
 

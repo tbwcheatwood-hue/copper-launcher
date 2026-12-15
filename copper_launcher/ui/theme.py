@@ -5,8 +5,6 @@ from __future__ import annotations
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QWidget
 
-from ..config.constants import CHECKING, FAILED, LAUNCHING, PENDING, VERIFIED
-
 STYLESHEET = """
 QWidget#root {
     background: #0E1015;
@@ -143,15 +141,6 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 """
 
-STATUS_STATE = {
-    PENDING: "pending",
-    CHECKING: "checking",
-    LAUNCHING: "launching",
-    VERIFIED: "verified",
-    FAILED: "failed",
-}
-
-
 def polish(widget: QWidget, prop: str, value: str) -> None:
     widget.setProperty(prop, value)
     style = widget.style()
@@ -172,6 +161,3 @@ def apply_palette(app: QApplication) -> None:
     palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#0E1015"))
     app.setPalette(palette)
 
-
-# Backwards-compatible alias.
-_apply_palette = apply_palette

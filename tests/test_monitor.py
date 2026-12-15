@@ -16,20 +16,13 @@ from copper_launcher.core.monitor import (
 )
 
 
-def _metric(sample: dict, *names):
-    for name in names:
-        if name in sample:
-            return sample[name]
-    raise AssertionError(f"No matching key {names} in {sample}")
-
-
 def test_telemetry_config_normalizes_shapes():
     disabled = telemetry_config({"key": "x"})
-    assert isinstance(disabled, dict)
+    assert disabled["enabled"] is False
 
     enabled = telemetry_config({"key": "x", "telemetry": True})
-    assert enabled.get("enabled", True) is True
-    assert "interval_sec" in enabled or "interval" in enabled
+    assert enabled["enabled"] is True
+    assert enabled["interval_sec"] > 0
 
     custom = telemetry_config(
         {
@@ -45,32 +38,31 @@ def test_telemetry_config_normalizes_shapes():
     assert custom["command"] == "echo 42"
     assert custom["interval_sec"] == pytest.approx(2.5)
     assert custom["timeout_sec"] == pytest.approx(0.5)
-    assert custom.get("pid") == 123
+    assert custom["pid"] == 123
 
     alias = telemetry_config(
         {"key": "x", "telemetry_command": "printf up", "telemetry_interval_sec": 3}
     )
-    assert alias.get("command") == "printf up"
-    assert alias.get("interval_sec", alias.get("interval")) == pytest.approx(3)
+    assert alias["command"] == "printf up"
+    assert alias["interval_sec"] == pytest.approx(3)
 
     sanitized = telemetry_config(
         {"key": "x", "telemetry": {"interval_sec": -1, "timeout_sec": "bad"}}
     )
-    assert float(sanitized.get("interval_sec", sanitized.get("interval", 5))) > 0
-    assert float(sanitized.get("timeout_sec", 2)) > 0
+    assert sanitized["interval_sec"] > 0
+    assert sanitized["timeout_sec"] > 0
 
 
 def test_process_resources_for_current_process():
     sample = process_resources(os.getpid())
-    cpu = _metric(sample, "cpu", "cpu_percent")
-    ram = _metric(sample, "ram_mb", "memory_mb", "rss_mb")
-    assert float(cpu) >= 0.0
-    assert float(ram) >= 0.0
+    assert sample is not None
+    assert sample["pid"] == os.getpid()
+    assert float(sample["cpu"]) >= 0.0
+    assert float(sample["ram_mb"]) >= 0.0
 
 
 def test_process_resources_for_missing_pid_is_safe():
-    sample = process_resources(999999999)
-    assert sample is None or sample == {} or isinstance(sample, dict)
+    assert process_resources(999999999) is None
 
 
 def test_run_custom_poller_success_failure_and_timeout():

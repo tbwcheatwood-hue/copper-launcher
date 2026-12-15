@@ -142,11 +142,13 @@ class IPCServer:
             if self._sock is not None:
                 return
             parent = self.path.parent
-            parent.mkdir(parents=True, exist_ok=True)
             try:
+                parent.mkdir(parents=True, exist_ok=True)
                 parent.chmod(0o700)
-            except OSError:
-                pass
+            except OSError as exc:
+                raise IPCConnectionError(
+                    f"Could not prepare IPC directory {parent}: {exc}"
+                ) from exc
             if self.path.exists() or self.path.is_symlink():
                 try:
                     mode = self.path.lstat().st_mode
@@ -373,28 +375,3 @@ def send_request(
         raise IPCProtocolError("IPC response must be a JSON object")
     return response
 
-
-def request(
-    command: str,
-    params: dict | None = None,
-    *,
-    socket_path: Path | str | None = None,
-    timeout: float = DEFAULT_TIMEOUT,
-) -> dict:
-    """Convenience wrapper accepting a parameter dict."""
-    return send_request(command, socket_path=socket_path, timeout=timeout, params=params)
-
-
-def is_server_running(path: Path | str | None = None) -> bool:
-    target = normalize_path(path)
-    if not target.exists():
-        return False
-    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    probe.settimeout(0.3)
-    try:
-        probe.connect(str(target))
-        return True
-    except OSError:
-        return False
-    finally:
-        probe.close()

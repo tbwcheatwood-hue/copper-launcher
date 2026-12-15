@@ -7,7 +7,6 @@ Pollers never raise to the caller: failures are returned in the result dict.
 from __future__ import annotations
 
 import logging
-import shlex
 import subprocess
 import threading
 import time
@@ -464,20 +463,10 @@ class TelemetryMonitor:
         self._thread = None
 
 
-def command_argv_preview(command: str) -> str:
-    """Small helper used in tooltips/tests to show a parsed command."""
-
-    try:
-        return " ".join(shlex.split(command))
-    except ValueError:
-        return command
-
-
 __all__ = [
     "DEFAULT_INTERVAL_SEC",
     "DEFAULT_TIMEOUT_SEC",
     "TelemetryMonitor",
-    "command_argv_preview",
     "format_telemetry",
     "process_resources",
     "run_custom_poller",

@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from copper_launcher.config import profiles as profiles_module
 from copper_launcher.config.profiles import (
+    Profile,
     ProfileError,
     ProfileStore,
     ProfileValidationError,
@@ -20,29 +20,6 @@ from copper_launcher.config.profiles import (
 REQUIRED_PROFILES = {"Default", "Dev", "Gaming", "Homelab"}
 
 
-def _profile_steps(profile) -> list:
-    if isinstance(profile, dict):
-        for key in ("steps", "apps", "sequence", "entries"):
-            if isinstance(profile.get(key), list):
-                return profile[key]
-        raise AssertionError(f"Profile dict has no steps: {sorted(profile)}")
-    for key in ("steps", "apps", "sequence", "entries"):
-        value = getattr(profile, key, None)
-        if isinstance(value, list):
-            return value
-    raise AssertionError(f"Profile object has no steps: {profile!r}")
-
-
-def _make_profile(name: str, steps: list[dict]):
-    profile_cls = getattr(profiles_module, "Profile", None)
-    if isinstance(profile_cls, type):
-        try:
-            return profile_cls(name=name, steps=steps)
-        except TypeError:
-            pass
-    return {"name": name, "steps": steps}
-
-
 def test_ensure_defaults_seeds_expected_profiles():
     store = ProfileStore()
     store.ensure_defaults()
@@ -51,17 +28,18 @@ def test_ensure_defaults_seeds_expected_profiles():
     assert store.get_active_profile() in names
     for name in REQUIRED_PROFILES:
         profile = store.load_profile(name)
-        steps = _profile_steps(profile)
-        assert isinstance(steps, list) and steps
-        assert all(isinstance(step, dict) and step.get("key") for step in steps)
+        assert isinstance(profile.steps, list) and profile.steps
+        assert all(isinstance(step, dict) and step.get("key") for step in profile.steps)
 
 
 def test_switch_profile_updates_active_and_returns_steps():
     store = ProfileStore()
     store.ensure_defaults()
-    result = store.switch_profile("Dev")
-    steps = result if isinstance(result, list) else _profile_steps(store.load_profile("Dev"))
+    steps = store.switch_profile("Dev")
     assert isinstance(steps, list) and steps
+    assert [step["key"] for step in steps] == [
+        step["key"] for step in store.load_profile("Dev").steps
+    ]
     assert store.get_active_profile() == "Dev"
     assert ProfileStore().get_active_profile() == "Dev"
     with pytest.raises(ProfileError):
@@ -81,10 +59,10 @@ def test_save_load_and_delete_profile():
     store = ProfileStore()
     store.ensure_defaults()
     steps = [{"key": "ollama"}, {"key": "brave"}]
-    store.save_profile(_make_profile("Custom", steps))
+    store.save_profile(Profile(name="Custom", steps=steps))
     assert "Custom" in store.list_profiles()
     loaded = store.load_profile("Custom")
-    assert [s["key"] for s in _profile_steps(loaded)][:2] == ["ollama", "brave"]
+    assert [s["key"] for s in loaded.steps][:2] == ["ollama", "brave"]
     store.delete_profile("Custom")
     assert "Custom" not in store.list_profiles()
     with pytest.raises(ProfileError):
@@ -176,4 +154,3 @@ def test_export_yaml_when_pyyaml_available(tmp_path):
     export_bundle(path)
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert isinstance(data, dict) and "profiles" in data
-    assert hasattr(profiles_module, "export_bundle")

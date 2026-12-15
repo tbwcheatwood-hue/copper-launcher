@@ -6,31 +6,10 @@ inside each function so CLI commands and tests stay headless.
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 APP_ID = "copper-launcher"
 APP_NAME = "Copper Launcher"
-
-
-def is_wayland() -> bool:
-    """True when Qt will use (or is using) the Wayland backend."""
-    platform = os.environ.get("QT_QPA_PLATFORM", "").lower()
-    if platform.startswith("wayland"):
-        return True
-    if platform and platform not in {"offscreen", "minimal", "xcb"}:
-        # Any custom platform plugin other than xcb is not X11.
-        return False
-    return bool(os.environ.get("WAYLAND_DISPLAY")) and not os.environ.get("DISPLAY")
-
-
-def is_x11() -> bool:
-    platform = os.environ.get("QT_QPA_PLATFORM", "").lower()
-    if platform.startswith("xcb"):
-        return True
-    if platform in {"offscreen", "minimal"}:
-        return False
-    return bool(os.environ.get("DISPLAY")) and not is_wayland()
 
 
 def configure_high_dpi() -> None:
@@ -78,11 +57,6 @@ def configure_desktop_identity(app: Any = None) -> None:
         pass
 
 
-def apply_desktop_integration(app: Any = None) -> None:
-    """Alias kept for callers that treat identity setup as one step."""
-    configure_desktop_identity(app)
-
-
 def raise_window(window: Any) -> bool:
     """Safely show, raise and focus the main window on Wayland or X11.
 
@@ -123,13 +97,3 @@ def raise_window(window: Any) -> bool:
         pass
     return shown
 
-
-def window_state_hint() -> dict:
-    """Small diagnostic helper describing the current display backend."""
-    return {
-        "wayland": is_wayland(),
-        "x11": is_x11(),
-        "qt_qpa_platform": os.environ.get("QT_QPA_PLATFORM", ""),
-        "display": bool(os.environ.get("DISPLAY")),
-        "wayland_display": bool(os.environ.get("WAYLAND_DISPLAY")),
-    }
