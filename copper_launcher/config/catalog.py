@@ -8,17 +8,12 @@ import uuid
 from pathlib import Path
 
 from .constants import (
-    BRAVE_CANDIDATES,
-    CLINE_CANDIDATES,
-    CURSOR_CANDIDATES,
-    CURSOR_GLOBS,
     LEMONADE_ALT_PORTS,
     LEMONADE_PORT,
     LM_STUDIO_PORT,
     OLLAMA_PORT,
     VERIFY_TIMEOUT_SEC,
     YOUTUBE_MUSIC_APP_ID,
-    ZCODE_CANDIDATES,
 )
 
 

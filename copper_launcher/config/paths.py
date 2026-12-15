@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from importlib import resources
 from pathlib import Path
 
 APP_ID = "copper-launcher"
@@ -50,27 +51,71 @@ def log_dir() -> Path:
     return state_dir() / "logs"
 
 
+def _package_assets_dir() -> Path | None:
+    """Return the installed ``copper_launcher/assets`` directory if it exists."""
+    try:
+        resource = resources.files("copper_launcher").joinpath("assets")
+    except (ModuleNotFoundError, FileNotFoundError, TypeError):
+        return None
+    try:
+        candidate = Path(str(resource))
+    except (TypeError, ValueError):
+        return None
+    if candidate.is_dir():
+        return candidate
+    return None
+
+
+def _resource_file(relative: str) -> Path | None:
+    """Locate a file under ``copper_launcher/assets`` using importlib.resources."""
+    try:
+        resource = resources.files("copper_launcher").joinpath("assets", *Path(relative).parts)
+    except (ModuleNotFoundError, FileNotFoundError, TypeError):
+        return None
+    try:
+        candidate = Path(str(resource))
+    except (TypeError, ValueError):
+        return None
+    if candidate.is_file():
+        return candidate
+    return None
+
+
 def asset_path(name: str) -> Path:
     """Locate a bundled asset such as an icon, regardless of the working directory."""
+    path = Path(name).expanduser()
+    if path.is_absolute():
+        return path
+    packaged = _resource_file(name)
     candidates = [
+        packaged,
         project_root() / name,
         package_dir() / name,
         package_dir() / "assets" / name,
     ]
     for candidate in candidates:
-        if candidate.exists():
+        if candidate is not None and candidate.exists():
             return candidate
-    return candidates[0]
+    if packaged is not None:
+        return packaged
+    fallback_assets = _package_assets_dir()
+    if fallback_assets is not None:
+        return fallback_assets / name
+    return package_dir() / "assets" / name
 
 
 def fonts_dir() -> Path:
     """Locate the directory that holds the bundled TTF files."""
     candidates = [
+        _package_assets_dir() / "fonts" if _package_assets_dir() is not None else None,
         project_root() / "fonts",
         package_dir() / "fonts",
         package_dir() / "assets" / "fonts",
     ]
     for candidate in candidates:
-        if candidate.is_dir() and any(candidate.glob("*.ttf")):
+        if candidate is not None and candidate.is_dir() and any(candidate.glob("*.ttf")):
             return candidate
-    return candidates[0]
+    fallback_assets = _package_assets_dir()
+    if fallback_assets is not None:
+        return fallback_assets / "fonts"
+    return package_dir() / "assets" / "fonts"

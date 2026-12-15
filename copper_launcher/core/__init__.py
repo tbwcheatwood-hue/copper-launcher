@@ -17,7 +17,7 @@ from .probes import (
     telemetry_snapshot,
 )
 from .process import LogTail, ProcessManager, prepare_log, spawn_detached
-from .runner import CancelledError, CancellationToken, TaskRunner
+from .runner import CancellationToken, CancelledError, TaskRunner
 from .sequence import (
     SequenceCallbacks,
     SequenceEngine,

@@ -1,0 +1,9 @@
+include README.md
+include requirements.txt
+include copper-launcher.desktop
+include copper-launcher-autostart.desktop
+include copper-launcher.png
+include copper-launcher.svg
+recursive-include fonts *.ttf *.txt
+recursive-include scripts *.sh
+recursive-include copper_launcher/assets *
