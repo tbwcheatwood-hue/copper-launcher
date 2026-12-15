@@ -35,6 +35,7 @@ from pathlib import Path
 AUTO_START_FLAG = "--auto-start"
 STOP_ON_FAILURE = False
 VERIFY_TIMEOUT_SEC = 20
+LAUNCH_GAP_SEC = 5
 TELEMETRY_INTERVAL_MS = 2000
 HTTP_TIMEOUT_SEC = 0.8
 LOG_DIR = Path.home() / ".local" / "state" / "copper-launcher" / "logs"
@@ -47,6 +48,8 @@ LEMONADE_EXECUTABLE = ""
 YOUTUBE_MUSIC_EXECUTABLE = ""
 BRAVE_EXECUTABLE = ""
 CURSOR_EXECUTABLE = ""
+CLINE_EXECUTABLE = ""
+ZCODE_EXECUTABLE = ""
 
 LM_STUDIO_PORT = 1234
 OLLAMA_PORT = 11434
@@ -89,6 +92,8 @@ YOUTUBE_MUSIC_FLATPAKS = [
 ]
 BRAVE_CANDIDATES = ["brave-browser", "brave-browser-stable", "brave"]
 CURSOR_CANDIDATES = ["/usr/share/cursor/cursor", "cursor"]
+CLINE_CANDIDATES = ["cline-app", "/usr/bin/cline-app"]
+ZCODE_CANDIDATES = ["/opt/ZCode/zcode", "zcode"]
 DESKTOP_FILE_DIRS = [
     Path.home() / ".local/share/applications",
     Path("/usr/share/applications"),
@@ -284,6 +289,30 @@ DEFAULT_APPS: list[dict] = [
         basenames=["cursor"],
         cmd_contains=["/usr/share/cursor/cursor", "cursor.AppImage"],
         cmd_excludes=["--type=", "copper_launcher.py"],
+        timeout=20,
+    ),
+    _app(
+        "cline",
+        "Cline",
+        "Cline",
+        "Cl",
+        "cline-app",
+        "process",
+        basenames=["cline-app"],
+        cmd_contains=["/usr/bin/cline-app"],
+        cmd_excludes=["--type="],
+        timeout=20,
+    ),
+    _app(
+        "zcode",
+        "ZCode",
+        "ZCode",
+        "ZC",
+        "zcode",
+        "process",
+        basenames=["zcode", "ZCode"],
+        cmd_contains=["/opt/ZCode/zcode"],
+        cmd_excludes=["--type="],
         timeout=20,
     ),
 ]
@@ -502,6 +531,8 @@ RESOLVERS = {
     "youtube": _resolve_youtube,
     "brave": lambda: _resolve_from_candidates(BRAVE_EXECUTABLE, BRAVE_CANDIDATES),
     "cursor": lambda: _resolve_from_candidates(CURSOR_EXECUTABLE, CURSOR_CANDIDATES, CURSOR_GLOBS),
+    "cline": lambda: _resolve_from_candidates(CLINE_EXECUTABLE, CLINE_CANDIDATES),
+    "zcode": lambda: _resolve_from_candidates(ZCODE_EXECUTABLE, ZCODE_CANDIDATES),
 }
 
 
@@ -575,7 +606,7 @@ def _clone_builtin(key: str) -> dict | None:
 
 
 def load_sequence() -> list[dict]:
-    """Return the saved launch order, or the built-in six when nothing is saved."""
+    """Return the saved launch order, or the built-in lineup when nothing is saved."""
     if not SEQUENCE_PATH.is_file():
         return [copy.deepcopy(app) for app in DEFAULT_APPS]
     try:
@@ -1075,8 +1106,11 @@ class LaunchWorker(QThread):
                 self.progress.emit(step - 1, total)
                 if not self._run_one(index):
                     success = False
-                    if STOP_ON_FAILURE:
+                    if STOP_ON_FAILURE or self._cancel:
                         break
+                if step < total and not self._pause_between_launches():
+                    success = False
+                    break
             self.progress.emit(total, total)
         except Exception as exc:
             success = False
@@ -1108,6 +1142,16 @@ class LaunchWorker(QThread):
             self.log_line.emit(f"{app['name']} could not be launched.")
             return False
         return self._spawn_and_verify(app, index, argv)
+
+    def _pause_between_launches(self) -> bool:
+        """Wait before the next program. False when the sequence is cancelled."""
+        self.log_line.emit(f"Waiting {LAUNCH_GAP_SEC} seconds before the next program.")
+        deadline = time.monotonic() + LAUNCH_GAP_SEC
+        while time.monotonic() < deadline:
+            if self._cancel:
+                return False
+            self.msleep(200)
+        return not self._cancel
 
     def _launch_ollama(self, app: dict, index: int, argv: list[str] | None) -> bool:
         state = service_state(OLLAMA_SERVICE)
