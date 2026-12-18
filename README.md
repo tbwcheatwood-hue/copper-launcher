@@ -4,7 +4,7 @@ Copper Launcher is a native Ubuntu desktop app that checks the machine, then sta
 
 ![Copper Launcher after a status check. Five of the six default programs are verified running, and YouTube Music is still pending.](docs/images/app.png)
 
-The default lineup is LM Studio, Ollama, Lemonade, YouTube Music, Brave, and Cursor. The window stays responsive while it checks ports and starts each program. Profiles, live step logs, dry runs, a local IPC command line, and a system tray menu are included.
+The default lineup is LM Studio, Ollama, Lemonade, YouTube Music, Brave, and Cursor. The window stays responsive while it checks ports and starts each program. Profiles, dry runs, a local IPC command line, and a system tray menu are included.
 
 ## Control deck
 
@@ -22,7 +22,7 @@ Three kinds of controls sit in the deck:
 | **Profiles** | Imports, exports, and switches saved profiles. |
 | **Telemetry** | Latches the live readings on or off. |
 | **Halt on fail** | Stops the sequence at the first program that does not come up. |
-| **Terminal** | Opens or closes the log drawer and per-step logs. |
+| **Terminal** | Opens or closes the log drawer. |
 
 The control keys work from the keyboard too: **R** (Re-check), **S** (Sequence), **D** (Dry run), **P** (Profiles), and **U** (Undo run). Press **Tab** to move through the controls and **Space** or **Enter** to activate one.
 
@@ -34,7 +34,7 @@ The strip under the deck shows CPU load, fan speed, memory, GPU, and whether LM 
 
 ![The sequence editor, with the six built-in programs and a form for adding another command.](docs/images/sequence.png)
 
-**Up**, **Down**, and **Remove** change the order. **Add** puts a built-in program back. The form at the bottom adds any other command, with an optional port and a check for a running process, an open port, or an HTTP response.
+**Up**, **Down**, and **Remove** change the order. **Add** puts a built-in program back. You can also pick an installed desktop app, pick a running process, or type a command and press **Detect** to fill the form. The form accepts an optional port and a check for a running process, an open port, or an HTTP response. Custom apps keep their icon when one is found from a desktop entry.
 
 **Save sequence** writes the lineup to `~/.config/copper-launcher/sequence.json`. **Defaults** restores the original six. Removing a card from the main window saves immediately.
 

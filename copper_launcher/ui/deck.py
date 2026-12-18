@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from ..config.constants import CHECKING, FAILED, LAUNCHING, PENDING, VERIFIED
 from .fonts import make_mono_font
 from .theme import polish
-from .widgets import Monogram, UtilityKeycap
+from .widgets import Monogram, UtilityKeycap, load_app_icon
 
 LIVE_RUNNING = "running"
 LIVE_STOPPED = "stopped"
@@ -84,7 +84,16 @@ class AppCard(QFrame):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(14, 10, 14, 12)
         layout.setSpacing(12)
-        layout.addWidget(Monogram(app["mark"], patina=patina))
+        icon = load_app_icon(str(app.get("icon") or ""))
+        if icon is not None:
+            badge = QLabel()
+            badge.setFixedSize(40, 40)
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            badge.setPixmap(icon.pixmap(32, 32))
+            badge.setAccessibleName(f"{app['name']} icon")
+            layout.addWidget(badge)
+        else:
+            layout.addWidget(Monogram(app["mark"], patina=patina))
 
         text_col = QVBoxLayout()
         text_col.setSpacing(2)

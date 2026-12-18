@@ -183,6 +183,7 @@ def make_custom_app(
     port: int | None = None,
     verify: str = "process",
     http_path: str = "",
+    icon: str = "",
     key: str | None = None,
 ) -> dict:
     """Build a user-added program. `command` is a shell-style argument string."""
@@ -210,6 +211,8 @@ def make_custom_app(
     )
     app["custom"] = True
     app["command"] = command
+    if icon.strip():
+        app["icon"] = icon.strip()
     return app
 
 

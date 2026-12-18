@@ -67,6 +67,7 @@ STANDARD_APP_KEYS = {
     "timeout",
     "custom",
     "command",
+    "icon",
 }
 
 
@@ -304,6 +305,7 @@ class SequenceEntry:
     timeout: int | float = VERIFY_TIMEOUT_SEC
     custom: bool = False
     command: str | None = None
+    icon: str = ""
     extras: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -338,6 +340,7 @@ class SequenceEntry:
             self.command = _as_str(self.command, "command", required=True)
         elif self.command is not None:
             self.command = _as_str(self.command, "command")
+        self.icon = _as_str(self.icon, "icon")
         if not isinstance(self.extras, dict):
             raise SchemaError("extras must be an object")
         validate_extension_fields(self.extras, app_port=self.port, key=self.key)
@@ -364,6 +367,8 @@ class SequenceEntry:
         if self.custom:
             app["custom"] = True
             app["command"] = self.command or ""
+        if self.icon:
+            app["icon"] = self.icon
         for key, value in self.extras.items():
             app[key] = value
         return app
@@ -396,6 +401,7 @@ class SequenceEntry:
             timeout=timeout,
             custom=custom,
             command=data.get("command"),
+            icon=data.get("icon", ""),
             extras=extras,
         )
 
@@ -474,6 +480,8 @@ def validate_sequence_entry(item: Any) -> dict:
             raise SchemaError("Process-or-port and HTTP checks need a port")
         normalized["port"] = port
         normalized["http_path"] = _as_str(item.get("http_path"), "http_path")
+        if "icon" in item:
+            normalized["icon"] = _as_str(item["icon"], "icon")
     else:
         if "name" in item:
             normalized["name"] = _as_str(item["name"], "name", required=True)
@@ -486,6 +494,8 @@ def validate_sequence_entry(item: Any) -> dict:
             normalized["port"] = _as_port(item["port"], "port")
         if "http_path" in item and item["http_path"] is not None:
             normalized["http_path"] = _as_str(item["http_path"], "http_path")
+        if "icon" in item:
+            normalized["icon"] = _as_str(item["icon"], "icon")
 
     if "timeout" in item:
         normalized["timeout"] = _as_timeout(item["timeout"])
@@ -567,6 +577,7 @@ def deserialize_sequence(
                 port=normalized.get("port"),
                 verify=normalized.get("verify", "process"),
                 http_path=normalized.get("http_path", ""),
+                icon=normalized.get("icon", ""),
                 key=normalized["key"],
             )
             _apply_entry_overrides(app, normalized)
@@ -592,7 +603,7 @@ def deserialize_sequence(
 
 def _apply_entry_overrides(app: dict, normalized: dict) -> None:
     """Copy validated and extension fields from a saved entry onto an app dict."""
-    custom_core = {"name", "command", "process", "verify", "port", "http_path"}
+    custom_core = {"name", "command", "process", "verify", "port", "http_path", "icon"}
     for key, value in normalized.items():
         if key in {"key", "custom"}:
             continue
@@ -628,6 +639,8 @@ def serialize_sequence(items: list[dict]) -> list[dict]:
             }
         else:
             entry = {"key": app["key"]}
+        if app.get("icon"):
+            entry["icon"] = app["icon"]
         for key, value in app.items():
             if key in STANDARD_APP_KEYS:
                 continue

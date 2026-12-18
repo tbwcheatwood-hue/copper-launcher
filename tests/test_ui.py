@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from copper_launcher.config.catalog import DEFAULT_APPS
 from copper_launcher.core.ownership import OwnedProcess
@@ -81,6 +81,17 @@ class _FakeOwnership:
         self.forgotten.extend(pids)
         self.entries = [entry for entry in self.entries if entry.pid not in set(pids)]
         self.last = [entry for entry in self.last if entry.pid not in set(pids)]
+
+
+def test_main_canvas_has_no_step_log_panels():
+    window = _window()
+    try:
+        assert not hasattr(window, "log_panel")
+        assert window.findChildren(QWidget, "sequenceLogPanel") == []
+        assert window.findChildren(QWidget, "stepLogPane") == []
+        assert window.log_view is not None
+    finally:
+        _close(window)
 
 
 def test_close_minimizes_to_tray_but_request_quit_really_closes():
@@ -308,3 +319,79 @@ def test_tray_notifications_setting_controls_notifications(tmp_path):
     tray.notify("Copper Launcher", "three", warning=True)
     assert len(tray._tray.shown) == 2
     assert tray._tray.shown[-1][2].name == "Warning"
+
+
+def test_sequence_editor_pickers_detect_and_icon(monkeypatch):
+    from copper_launcher.core.discovery import DesktopApp, RunningProcess
+    from copper_launcher.ui import sequence_editor
+
+    installed = [
+        DesktopApp("Notes", "gedit notes.txt", "gedit", "org.gnome.Notes", "notes.desktop")
+    ]
+    processes = [RunningProcess("notes", 555, "notes", "notes --new")]
+    monkeypatch.setattr(sequence_editor, "discover_desktop_apps", lambda: installed)
+    monkeypatch.setattr(sequence_editor, "discover_running_processes", lambda: processes)
+    dialog = sequence_editor.SequenceDialog(_window_state())
+    try:
+        dialog.installed_combo.setCurrentIndex(0)
+        dialog._fill_from_installed()
+        assert dialog.name_edit.text() == "Notes"
+        assert dialog.command_edit.text() == "gedit notes.txt"
+        assert dialog.process_edit.text() == "gedit"
+        assert dialog._pending_icon == "org.gnome.Notes"
+
+        dialog.process_combo.setCurrentIndex(0)
+        dialog._fill_from_process()
+        assert dialog.name_edit.text() == "Notes"
+        assert dialog.command_edit.text() == "notes --new"
+        assert dialog.process_edit.text() == "notes"
+        assert dialog._pending_icon == ""
+
+        dialog.command_edit.setText("copper-demo --port 9000")
+        dialog.name_edit.clear()
+        dialog._detect()
+        assert dialog.name_edit.text() == "Copper Demo"
+        assert dialog.process_edit.text() == "copper-demo"
+        assert dialog.port_edit.text() == "9000"
+        assert dialog.verify_box.currentData() == "process_or_port"
+
+        dialog._add_custom()
+        added = dialog.items[-1]
+        assert added["custom"] is True
+        assert added["name"] == "Copper Demo"
+        assert added["port"] == 9000
+    finally:
+        dialog.reject()
+        _app().processEvents()
+
+
+def test_sequence_editor_installed_app_keeps_icon(monkeypatch):
+    from copper_launcher.core.discovery import DesktopApp
+    from copper_launcher.ui import sequence_editor
+
+    monkeypatch.setattr(sequence_editor, "discover_desktop_apps", lambda: [])
+    monkeypatch.setattr(sequence_editor, "discover_running_processes", lambda: [])
+    dialog = sequence_editor.SequenceDialog(_window_state())
+    try:
+        dialog._installed_apps = [
+            DesktopApp("Notes", "gedit", "gedit", "org.gnome.Notes", "notes.desktop")
+        ]
+        dialog._fill_fields(
+            name="Notes",
+            command="gedit",
+            process="gedit",
+            icon="org.gnome.Notes",
+        )
+        dialog._add_custom()
+        assert dialog.items[-1]["icon"] == "org.gnome.Notes"
+    finally:
+        dialog.reject()
+        _app().processEvents()
+
+
+def _window_state():
+    config_dir = Path(os.environ["COPPER_LAUNCHER_CONFIG_DIR"])
+    return LauncherState(
+        apps=[copy.deepcopy(DEFAULT_APPS[0])],
+        sequence_path=config_dir / "sequence.json",
+    )

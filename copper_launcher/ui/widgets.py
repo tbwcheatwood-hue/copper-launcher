@@ -31,6 +31,16 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from .fonts import make_mono_font, make_ui_font
 
 
+def load_app_icon(name: str) -> QIcon | None:
+    """Load a file path or theme icon name, returning None when unavailable."""
+    value = (name or "").strip()
+    if not value:
+        return None
+    path = Path(value).expanduser()
+    icon = QIcon(str(path)) if path.is_file() else QIcon.fromTheme(value)
+    return None if icon.isNull() else icon
+
+
 class _Mechanical(QWidget):
     """Shared press travel for the control-deck switches."""
 

@@ -44,7 +44,6 @@ from .deck_profiles import (
     TelemetryBadgeController,
 )
 from .sequence_editor import SequenceDialog
-from .sequence_log import SequenceLogPanel
 from .theme import STYLESHEET, polish
 from .widgets import DetentToggle, GlowSwitch, Sparkle, UtilityKeycap
 
@@ -77,7 +76,6 @@ class CopperLauncher(QWidget):
         self._undo_available = False
         self._shortcut_actions: dict[str, QAction] = {}
         self.cards: list[AppCard] = []
-        self._active_log_key: str | None = None
         self._pending_restart: int | None = None
         self._stop_notifier = _StopNotifier(self)
         self._stop_notifier.finished.connect(self._on_stop_finished)
@@ -233,12 +231,6 @@ class CopperLauncher(QWidget):
         self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
         self.log_view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         log_layout.addWidget(self.log_view)
-        self.log_panel = SequenceLogPanel()
-        self.log_panel.setMaximumHeight(240)
-        self.log_panel.start_requested.connect(self.start_step)
-        self.log_panel.stop_requested.connect(self.stop_step)
-        self.log_panel.restart_requested.connect(self.restart_step)
-        log_layout.addWidget(self.log_panel)
         root.addWidget(log_frame)
 
         for warning in self.state.warnings:
@@ -247,7 +239,6 @@ class CopperLauncher(QWidget):
         self.telemetry_badges = TelemetryBadgeController(self)
         self.telemetry_badges.sample_ready.connect(self._on_telemetry_sample)
         self._configure_telemetry()
-        self._rebuild_step_logs()
         self._refresh_profiles()
 
         self._timer = QTimer(self)
@@ -301,7 +292,6 @@ class CopperLauncher(QWidget):
 
     def _on_log_latch(self, engaged: bool) -> None:
         self.log_view.setVisible(engaged)
-        self.log_panel.setVisible(engaged)
 
     def _make_pill(self, text: str) -> QLabel:
         pill = QLabel(text)
@@ -314,32 +304,6 @@ class CopperLauncher(QWidget):
             return
         stamp = time.strftime("%H:%M:%S")
         self.log_view.appendPlainText(f"[{stamp}] {message}")
-        key = self._route_log_step(message)
-        if key and (
-            self._busy
-            or message.startswith("[dry-run]")
-            or message.startswith("--- ")
-        ):
-            self.log_panel.append_log(key, f"[{stamp}] {message}")
-
-    def _route_log_step(self, message: str) -> str | None:
-        stripped = message.strip()
-        if stripped.startswith("--- ") and stripped.endswith(" ---"):
-            name = stripped[4:-4]
-            for app in self.state.apps:
-                if app.get("name") == name:
-                    self._active_log_key = app.get("key")
-                    break
-        elif stripped.startswith("[dry-run] "):
-            rest = stripped[len("[dry-run] ") :]
-            if rest.startswith(" "):
-                return self._active_log_key
-            candidate = rest.split(":", 1)[0].strip()
-            for app in self.state.apps:
-                if app.get("name") == candidate:
-                    self._active_log_key = app.get("key")
-                    break
-        return self._active_log_key
 
     def _refresh_profiles(self) -> None:
         try:
@@ -420,23 +384,11 @@ class CopperLauncher(QWidget):
                 card.telemetry_lbl.setToolTip(str(sample.get("error") or text or ""))
                 break
 
-    def _rebuild_step_logs(self) -> None:
-        self.log_panel.clear()
-        for app in self.state.apps:
-            self.log_panel.add_step(app["key"], app["name"])
-
     def _index_for_key(self, key: str) -> int | None:
         for index, app in enumerate(self.state.apps):
             if app.get("key") == key:
                 return index
         return None
-
-    def start_step(self, key: str) -> None:
-        index = self._index_for_key(key)
-        if index is None:
-            self.append_log(f"Step '{key}' is not in the sequence.")
-            return
-        self.launch_one(index)
 
     def stop_step(self, key: str) -> None:
         index = self._index_for_key(key)
@@ -447,16 +399,6 @@ class CopperLauncher(QWidget):
             self._launch.cancel()
             self.append_log(f"Stopping {self.state.apps[index]['name']}.")
         self._submit_stop([key], restart=False)
-
-    def restart_step(self, key: str) -> None:
-        index = self._index_for_key(key)
-        if index is None:
-            self.append_log(f"Step '{key}' is not in the sequence.")
-            return
-        if self._launch is not None and self._launch.isRunning() and index in self._launch.indices:
-            self._launch.cancel()
-        self.append_log(f"Restarting {self.state.apps[index]['name']}.")
-        self._submit_stop([key], restart=True)
 
     def stop_sequence(self) -> None:
         if self._closing:
@@ -488,9 +430,6 @@ class CopperLauncher(QWidget):
                     },
                 )
             )
-            pane = self.log_panel.pane(key)
-            if pane is not None:
-                pane.set_status("stopped")
         if not entries:
             return
         stopped_keys = [key for key, _name, _spec in entries]
@@ -771,7 +710,6 @@ class CopperLauncher(QWidget):
     def rebuild_pipeline(self) -> None:
         self._rebuild_port_pills()
         self._rebuild_cards()
-        self._rebuild_step_logs()
         self._configure_telemetry()
         self.progress.setRange(0, max(len(self.state.apps), 1))
         self.progress.setValue(0)
@@ -844,20 +782,12 @@ class CopperLauncher(QWidget):
             self.append_log("A launch is already in progress.")
             return
         self._busy = True
-        self._active_log_key = None
         self._set_controls_enabled(False)
         self.progress.setRange(0, len(indices))
         self.progress.setValue(0)
         self.step_label.setText(label)
         self.set_badge("Dry run" if dry_run else "Launching", "busy")
         self.append_log(f"Starting {label}.")
-        for index in indices:
-            if 0 <= index < len(self.state.apps):
-                key = self.state.apps[index].get("key", "")
-                pane = self.log_panel.pane(key)
-                if pane is not None:
-                    pane.clear()
-                    pane.set_status("running" if dry_run else "starting")
         worker = LaunchWorker(
             indices,
             apps=self.state.apps,
@@ -905,17 +835,6 @@ class CopperLauncher(QWidget):
         if self._closing or index < 0 or index >= len(self.cards):
             return
         self.cards[index].set_status(status)
-        if index < len(self.state.apps):
-            key = self.state.apps[index].get("key", "")
-            self._active_log_key = key
-            pane = self.log_panel.pane(key)
-            if pane is not None:
-                if status == FAILED:
-                    pane.set_status("errored")
-                elif status in {CHECKING, LAUNCHING, VERIFIED, "Dry run"}:
-                    pane.set_status("running")
-                else:
-                    pane.set_status("stopped")
         self.scroll.ensureWidgetVisible(self.cards[index])
         if status in {CHECKING, LAUNCHING} and index < len(self.state.apps):
             self.step_label.setText(f"{self.state.apps[index]['name']} · {status}")
@@ -925,19 +844,7 @@ class CopperLauncher(QWidget):
             return
         dry_run = bool(self._launch and getattr(self._launch, "dry_run", False))
         self._busy = False
-        self._active_log_key = None
         self._set_controls_enabled(True)
-        for card in self.cards:
-            key = card.app.get("key", "")
-            pane = self.log_panel.pane(key)
-            if pane is None:
-                continue
-            if card.status_text == FAILED:
-                pane.set_status("errored")
-            elif card.status_text in {VERIFIED, "Dry run"}:
-                pane.set_status("running")
-            else:
-                pane.set_status("stopped")
         failed: list[str] = []
         if dry_run:
             self.set_badge("Dry run", "ok")
